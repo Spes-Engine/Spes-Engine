@@ -1,0 +1,210 @@
+# Spes Engine
+
+> *Spes* (Latin): hope.
+
+**Spes Engine** is an open-source, cross-platform game engine focused on realistic real-time graphics, fast iteration, and freedom for developers to choose their own language and workflow.
+
+**Status: pre-alpha, in planning.** There is no usable code yet. This document describes where the project is headed and the decisions already made.
+
+---
+
+## Why Spes?
+
+High-fidelity real-time rendering is currently dominated by a single engine. That gives developers few realistic alternatives and little leverage when the engine's direction changes. Spes aims to be an open, community-governed option for projects that want UE5-class visuals without the weight and lock-in.
+
+### Design goals
+
+| Problem we want to solve | Our approach |
+|---|---|
+| Slow builds and iteration | First-class C++ hot reload, modular compilation, strict include hygiene, persistent shader caching |
+| Huge install and project sizes | Modular install, content-addressed and deduplicated asset cache |
+| Thin or outdated documentation | Documentation is part of "done" for every public feature |
+| Features stuck in "experimental" forever | A feature is either stable or it is not shipped in a release |
+| Priorities driven by a single flagship game | General-purpose by design |
+| Binary, hard-to-diff visual scripting | Text-based, diffable graph format that serializes to readable files |
+| GC and object-model surprises | Explicit, simple ownership model with a data-oriented (ECS-style) core |
+| Heavy baseline rendering cost | Scalable rendering tiers; expensive features are optional, not mandatory |
+| Second-class Linux support | Linux is a primary platform |
+
+### Non-goals (for now)
+
+- Matching every feature of existing commercial engines
+- Console and iOS support in the first milestones
+- Building our own physics, audio, or UI libraries when permissively licensed ones exist
+
+---
+
+## Key decisions
+
+| Area | Decision |
+|---|---|
+| Engine language | C++ (C++20 or newer) |
+| User-facing languages | C++, Rust, C#, and a visual scripting system |
+| Language bindings | Stable **C API** with generated bindings for each language |
+| Rendering target | Hybrid UE5-class pipeline, optimized to be lighter |
+| Graphics APIs | Vulkan (Windows, Linux, Android), Metal (macOS, later iOS), thin RHI for additional backends |
+| Shaders | Slang as the single shader source language |
+| Math | Small in-house, SIMD-aware math library |
+| Platforms | Windows, Linux, macOS, Android; consoles and iOS later |
+| License | Apache-2.0 |
+| Contributions | Developer Certificate of Origin (DCO) sign-off |
+| Consoles | Backends live in private modules, outside this public repository |
+
+---
+
+## Architecture overview
+
+```
+Game / Editor
+   │
+Render Graph        frame description: passes, resources, dependencies
+   │
+Renderer features   culling, shadows, GI, post-processing, materials
+   │
+RHI                 thin, API-agnostic interface
+   │
+Vulkan │ Metal │ (D3D12 later) │ (private console backends)
+```
+
+### Rendering principles
+
+- **Thin RHI**: buffers, textures, pipelines, command lists, synchronization. Small enough that a new backend is realistic to write.
+- **Render graph**: passes declare their reads and writes; the graph handles barriers, transient memory aliasing, and pass culling.
+- **Bindless resources** where supported, to simplify materials and GPU-driven rendering.
+- **Visibility-buffer shading** and clustered light culling as the default path, introduced after the simple Milestone 1 path.
+- **Global illumination ladder**, so low-end and high-end targets share one scene representation:
+
+| Tier | Technique | Target |
+|---|---|---|
+| 0 | Baked lightmaps and probes | Low-end mobile |
+| 1 | Dynamic probe GI plus screen-space effects | Mid-range desktop, Mac, high-end Android |
+| 2 | Probes plus hardware ray tracing for reflections and shadows | Modern desktop GPUs |
+| 3 | Full path-traced mode | High-end and cinematic use |
+
+### Planned repository layout
+
+```
+engine/
+  core/         logging, assertions, memory, containers, job system
+  math/
+  platform/     window, input, filesystem, time (SDL3 backend)
+  rhi/          API-agnostic interface only
+  rhi_vulkan/   Vulkan backend
+  render/       render graph, renderer features, materials
+  assets/       importers, asset database, binary formats
+  scene/        ECS, transforms, components
+  runtime/      module loading, hot reload, main loop
+  capi/         stable C API (bindings are generated from this)
+editor/
+bindings/       rust/, csharp/
+tools/          asset importer CLI, shader compiler CLI
+third_party/    pinned, vendored, permissively licensed dependencies
+samples/
+tests/
+docs/
+cmake/
+```
+
+### Architecture rules
+
+1. Dependencies point downward only: `core` ← `math` ← `platform` / `rhi` ← `render` / `assets` / `scene` ← `runtime` ← `editor`. Violations fail CI.
+2. Each module is a library with public headers in `include/<module>/` and private code in `src/`.
+3. The RHI interface contains no backend-specific types.
+4. Bindings depend only on the C API, never on C++ headers.
+5. Third-party code is pinned to exact versions, and every dependency must be permissively licensed.
+
+---
+
+## Roadmap
+
+### Milestone 0: Planning *(current)*
+
+- [x] Core language, scripting approach, license, platforms
+- [x] Renderer scope and shader language
+- [x] Repository structure and architecture rules
+- [x] Project name
+- [ ] Reserve GitHub organization, domains, and package names
+- [ ] Naming and code-style conventions finalized
+- [ ] `CONTRIBUTING.md` with the DCO process
+
+### Milestone 1: Walkable lit scene with hot-reloaded gameplay
+
+**Targets:** Windows and Linux.
+**Success criterion:** open a scene, walk around it, edit C++ gameplay code, and see the change applied in about a second or two without restarting.
+
+**Phase A: Foundation**
+- [ ] Repository layout, CMake presets, CI for Windows and Linux (MSVC, Clang, GCC)
+- [ ] Core: logging, assertions, allocators, string and hash utilities
+- [ ] Math library with tests
+- [ ] Job system (work-stealing thread pool)
+- [ ] Platform layer: window, input, filesystem, timing (SDL3)
+
+**Phase B: Rendering base**
+- [ ] RHI interface and Vulkan backend
+- [ ] Slang integration: SPIR-V output, reflection, shader hot reload
+- [ ] Render graph v1
+- [ ] Triangle → textured mesh → camera
+
+**Phase C: Content**
+- [ ] glTF importer into an internal binary format
+- [ ] Asset database: content-addressed storage and dependency graph
+
+**Phase D: Look**
+- [ ] PBR materials and image-based lighting
+- [ ] Directional light with cascaded shadow maps
+- [ ] Tonemapping and basic post-processing (bloom, anti-aliasing)
+
+**Phase E: Gameplay and tooling**
+- [ ] ECS core
+- [ ] C++ gameplay module loading with hot reload
+- [ ] Minimal editor viewport (Dear ImGui): fly camera, selection, transform gizmo, scene hierarchy
+
+### Milestone 2: More platforms and GPU-driven rendering
+
+- [ ] Metal backend (macOS)
+- [ ] Android support
+- [ ] Platform layer hardened against the new targets
+- [ ] Meshlet-based geometry and GPU culling, with mesh shaders where supported and a compute fallback
+
+### Milestone 3: Features and richer editor
+
+- [ ] Global illumination ladder (probes, screen-space, optional hardware ray tracing)
+- [ ] Visibility-buffer shading and clustered lighting
+- [ ] Physics integration, audio integration, animation
+- [ ] Improved editor: asset browser, material editing, undo/redo, scene saving
+
+### Milestone 4: C API and Rust
+
+- [ ] Stable, versioned C API
+- [ ] Generated Rust bindings
+- [ ] Rust gameplay sample
+
+### Milestone 5: C# and visual scripting
+
+- [ ] Embedded C# runtime and generated bindings
+- [ ] Visual scripting system with a text-based, diffable format
+- [ ] Shared compilation path so all languages target the same backend
+
+### Beyond
+
+- Path-traced rendering mode
+- Console backends (private modules, via platform-holder agreements)
+- iOS support
+- Networking, UI toolkit, and further editor tooling
+- Foundation or similar governance structure for long-term stewardship
+
+*Milestone contents may shift as the project learns. Scope control is the main risk, so milestones are kept deliberately small.*
+
+---
+
+## Building
+
+Not available yet. Build instructions will appear here once Milestone 1 Phase A lands.
+
+## Contributing
+
+Contributions will be welcome once the foundation is in place. The project will use the **Developer Certificate of Origin**: every commit must carry a `Signed-off-by` line (`git commit -s`). Details will be documented in `CONTRIBUTING.md`.
+
+## License
+
+Spes Engine is licensed under the **Apache License 2.0**. See `LICENSE` for the full text.
