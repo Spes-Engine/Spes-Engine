@@ -81,6 +81,14 @@ Vulkan │ Metal │ (D3D12 later) │ (private console backends)
 | 2 | Probes plus hardware ray tracing for reflections and shadows | Modern desktop GPUs |
 | 3 | Full path-traced mode | High-end and cinematic use |
 
+### Math conventions
+
+- Right-handed coordinates, Y up, the camera looks down -Z
+- Column-major matrix storage, column vectors (`result = M * v`), so `A * B` applies `B` first
+- Reverse-Z infinite-far projection in Vulkan clip space (depth 1 at the near plane, +Y down in clip space)
+- Angles in radians, `f32` only for now
+- SSE2 fast paths where available, with a scalar fallback (`SPES_MATH_FORCE_SCALAR` disables SIMD)
+
 ### Planned repository layout
 
 ```
