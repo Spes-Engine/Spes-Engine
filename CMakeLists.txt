@@ -30,6 +30,11 @@ if(SPES_SANITIZERS)
     else()
         add_compile_options(-fsanitize=${SPES_SANITIZERS} -fno-omit-frame-pointer)
         add_link_options(-fsanitize=${SPES_SANITIZERS})
+        if(SPES_SANITIZERS MATCHES "undefined")
+            # Engine code is built without RTTI, so UBSan's vptr check cannot work with it.
+            add_compile_options(-fno-sanitize=vptr)
+            add_link_options(-fno-sanitize=vptr)
+        endif()
     endif()
 endif()
 

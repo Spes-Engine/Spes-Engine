@@ -142,7 +142,7 @@ cmake/
 
 **Phase A: Foundation**
 - [ ] Repository layout, CMake presets, CI for Windows and Linux (MSVC, Clang, GCC)
-- [ ] Core: logging, assertions, allocators, string and hash utilities
+- [x] Core: logging, assertions, error handling, allocators, string and hash utilities
 - [ ] Math library with tests
 - [ ] Job system (work-stealing thread pool)
 - [ ] Platform layer: window, input, filesystem, timing (SDL3)

@@ -9,6 +9,9 @@ spes_add_module(core
     SOURCES
         src/assert.cpp
         src/log.cpp
+        src/memory.cpp
+        src/result.cpp
+        src/string_util.cpp
     DEPENDS
         Threads::Threads)
 
@@ -22,6 +25,10 @@ target_compile_definitions(spes_core PUBLIC
 spes_add_module_tests(core
     SOURCES
         tests/test_assert.cpp
+        tests/test_hash.cpp
         tests/test_log.cpp
+        tests/test_memory.cpp
+        tests/test_result.cpp
+        tests/test_string_util.cpp
         tests/test_types.cpp
         tests/test_version.cpp)
