@@ -215,7 +215,7 @@ cmake/
 
 ## Building
 
-Requirements: CMake 3.25 or newer and a C++20 compiler (GCC, Clang, or MSVC from Visual Studio 2022). On Linux, Ninja is used as the generator.
+Requirements: CMake 3.25 or newer and a C++20 compiler (GCC, Clang, or MSVC from Visual Studio 2022 or newer). On Windows the preset deliberately does not pin a Visual Studio generator version, so CMake uses the newest installed Visual Studio (2022 locally, 2026 on current GitHub runners). On Linux, Ninja is used as the generator.
 
 ```
 cmake --list-presets                     # show available presets
