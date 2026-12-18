@@ -1,0 +1,69 @@
+#pragma once
+
+#include <memory>
+
+#include "spes/core/result.h"
+#include "spes/core/types.h"
+
+namespace spes {
+
+// Identifies a window in events. The default (0) value never matches a real window.
+struct WindowId {
+    u32 value = 0;
+
+    constexpr bool operator==(const WindowId&) const = default;
+};
+
+struct WindowConfig {
+    const char* title = "Spes Engine";
+    i32 width = 1280;
+    i32 height = 720;
+    bool resizable = true;
+    // Hidden windows are useful for headless tests (they also avoid flashing a window on screen).
+    bool visible = true;
+};
+
+// A platform window. Create with createWindow(); the window is destroyed when the last
+// Window object holding it is destroyed (move-assigned-from windows are empty and valid to
+// destroy or reassign). Windows are move-only.
+//
+// The platform must be initialized (spes/platform/platform.h) before creating a window.
+class Window {
+public:
+    Window();
+    ~Window();
+
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+    Window(Window&& other) noexcept;
+    Window& operator=(Window&& other) noexcept;
+
+    bool isValid() const { return m_impl != nullptr; }
+    explicit operator bool() const { return isValid(); }
+
+    WindowId id() const;
+    i32 width() const;
+    i32 height() const;
+    const char* title() const;
+
+    // Returns false (and does nothing) for invalid sizes or an invalid window.
+    bool setSize(i32 width, i32 height);
+    void setTitle(const char* title);
+    void show();
+    void hide();
+
+private:
+    friend Result<Window> createWindow(const WindowConfig& config);
+
+    struct Impl;
+    explicit Window(std::unique_ptr<Impl> impl);
+
+    std::unique_ptr<Impl> m_impl;
+};
+
+// Creates a window according to the config. Returns an error when the platform is not
+// initialized, the size is invalid, or the OS cannot create the window (for example when
+// running headless without a dummy/offscreen video driver -- see docs/platform.md).
+Result<Window> createWindow(const WindowConfig& config);
+
+}  // namespace spes

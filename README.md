@@ -4,7 +4,7 @@
 
 **Spes Engine** is an open-source, cross-platform game engine focused on realistic real-time graphics, fast iteration, and freedom for developers to choose their own language and workflow.
 
-**Status: pre-alpha foundation.** The `core` and `math` libraries and the job system exist and are tested on Windows and Linux; there is no renderer or playable scene yet. This document describes where the project is headed and the decisions already made.
+**Status: pre-alpha foundation.** The `core` and `math` libraries, the job system, and the platform layer (SDL3 window, input, filesystem, timing) exist and are tested on Windows and Linux; there is no renderer or playable scene yet. This document describes where the project is headed and the decisions already made.
 
 ---
 
@@ -141,11 +141,11 @@ cmake/
 **Success criterion:** open a scene, walk around it, edit C++ gameplay code, and see the change applied in about a second or two without restarting.
 
 **Phase A: Foundation**
-- [ ] Repository layout, CMake presets, CI for Windows and Linux (MSVC, Clang, GCC)
+- [x] Repository layout, CMake presets, CI for Windows and Linux (MSVC, Clang, GCC)
 - [x] Core: logging, assertions, error handling, allocators, string and hash utilities
 - [x] Math library with tests
 - [x] Job system (work-stealing thread pool)
-- [ ] Platform layer: window, input, filesystem, timing (SDL3)
+- [x] Platform layer: window, input, filesystem, timing (SDL3)
 
 **Phase B: Rendering base**
 - [ ] RHI interface and Vulkan backend
