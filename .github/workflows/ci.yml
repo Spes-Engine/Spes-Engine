@@ -1,5 +1,11 @@
 name: CI
 
+# This repository uses the SHA-256 Git object format (64-character commit IDs; see
+# "hash-algorithm" in the repo API). actions/checkout v4 and older always init a local
+# SHA-1 repository, so fetching this repo fails with "mismatched algorithms: client sha1;
+# server sha256" before any check runs. checkout v6.0.3+ inits the correct format --
+# do not downgrade the checkout pins below v6.
+
 on:
   push:
     branches: [main]
@@ -17,7 +23,7 @@ jobs:
     name: Format, layering, DCO
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -71,7 +77,7 @@ jobs:
             preset: windows-msvc-release
             configure_preset: windows-msvc
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install Ninja (Linux)
         if: runner.os == 'Linux'
@@ -98,7 +104,7 @@ jobs:
           - name: Linux TSan
             preset: linux-gcc-tsan
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
@@ -116,7 +122,7 @@ jobs:
     name: clang-tidy
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y ninja-build clang clang-tidy

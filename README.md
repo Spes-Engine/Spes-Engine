@@ -211,6 +211,7 @@ cmake/
 - A landed feature or roadmap chunk bumps the minor version (`0.1.0` core utilities, `0.2.0` job system, ...); a fix lands on the patch version (`0.2.1`, ...).
 - The canonical version is the `project(... VERSION ...)` in the top-level `CMakeLists.txt`; it feeds `spes/core/version.h` (`kVersionMajor/Minor/Patch`, `kVersionString`).
 - Commits for a version bump are titled with the version alone, e.g. `v0.2.0`, with the changes described in the body.
+- Note: this repository itself uses Git's **SHA-256 object format** (64-character commit IDs), which cannot be changed afterwards. Tooling must support it — CI therefore pins `actions/checkout` v6 or newer (older versions cannot fetch SHA-256 repositories).
 
 ## Building
 
