@@ -1,0 +1,41 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(SpesEngine
+    VERSION 0.0.1
+    DESCRIPTION "Spes Engine: an open-source, cross-platform game engine"
+    LANGUAGES CXX)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
+    message(FATAL_ERROR "In-source builds are not supported. Use a preset: cmake --list-presets")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+
+option(SPES_BUILD_TESTS "Build unit tests" ON)
+option(SPES_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+option(SPES_FORCE_ASSERTS "Keep SPES_ASSERT enabled in non-Debug builds" OFF)
+set(SPES_SANITIZERS "" CACHE STRING "Comma-separated sanitizers, e.g. address,undefined or thread")
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+include(SpesCompileOptions)
+include(SpesModule)
+
+if(SPES_SANITIZERS)
+    if(MSVC)
+        message(WARNING "SPES_SANITIZERS is only supported with GCC and Clang; ignoring.")
+    else()
+        add_compile_options(-fsanitize=${SPES_SANITIZERS} -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=${SPES_SANITIZERS})
+    endif()
+endif()
+
+if(SPES_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests/support)
+endif()
+
+add_subdirectory(engine)

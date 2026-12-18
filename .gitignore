@@ -1,0 +1,14 @@
+# Build output
+build/
+out/
+cmake-build-*/
+.cache/
+compile_commands.json
+
+# IDE and OS files
+.vs/
+.vscode/
+.idea/
+*.user
+.DS_Store
+Thumbs.db

@@ -51,7 +51,7 @@ Pull requests with unsigned commits cannot be merged. CI checks this automatical
 4. Open a pull request describing **what** changed and **why**.
 5. Address review feedback. Maintainers may ask for changes before merging.
 
-Build instructions will be added here once the foundation lands in Milestone 1.
+See the **Building** section of the [README](README.md) for how to configure, build, and test. Local checks that CI also runs: `clang-format` (pinned in `.github/workflows/ci.yml`), `python3 tools/check_layering.py`, and `tools/check_dco.sh <base> <head>`.
 
 ## Pull request checklist
 

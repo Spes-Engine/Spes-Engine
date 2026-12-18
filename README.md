@@ -199,7 +199,18 @@ cmake/
 
 ## Building
 
-Not available yet. Build instructions will appear here once Milestone 1 Phase A lands.
+Requirements: CMake 3.25 or newer and a C++20 compiler (GCC, Clang, or MSVC from Visual Studio 2022). On Linux, Ninja is used as the generator.
+
+```
+cmake --list-presets                     # show available presets
+cmake --preset linux-gcc-debug           # configure
+cmake --build --preset linux-gcc-debug   # build
+ctest --preset linux-gcc-debug           # run unit tests
+```
+
+On Windows, use the `windows-msvc` configure preset with the `windows-msvc-debug` or `windows-msvc-release` build and test presets. Sanitizer presets (`linux-gcc-asan`, `linux-gcc-tsan`) are available on Linux.
+
+Useful options: `-DSPES_WARNINGS_AS_ERRORS=ON` (used in CI), `-DSPES_FORCE_ASSERTS=ON` (keep assertions in Release), `-DSPES_BUILD_TESTS=OFF`.
 
 ## Contributing
 

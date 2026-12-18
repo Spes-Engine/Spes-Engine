@@ -1,0 +1,27 @@
+find_package(Threads REQUIRED)
+
+configure_file(
+    include/spes/core/version.h.in
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/spes/core/version.h"
+    @ONLY)
+
+spes_add_module(core
+    SOURCES
+        src/assert.cpp
+        src/log.cpp
+    DEPENDS
+        Threads::Threads)
+
+target_include_directories(spes_core PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>)
+
+# Assertions are on in Debug builds, or in any build with -DSPES_FORCE_ASSERTS=ON.
+target_compile_definitions(spes_core PUBLIC
+    $<$<OR:$<CONFIG:Debug>,$<BOOL:${SPES_FORCE_ASSERTS}>>:SPES_ENABLE_ASSERTS=1>)
+
+spes_add_module_tests(core
+    SOURCES
+        tests/test_assert.cpp
+        tests/test_log.cpp
+        tests/test_types.cpp
+        tests/test_version.cpp)

@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Format, layering, DCO
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install clang-format
+        run: pip install clang-format==23.1.8
+
+      - name: Check formatting
+        run: |
+          find engine tests editor tools -type f \( -name '*.h' -o -name '*.hpp' -o -name '*.cpp' \) 2>/dev/null \
+            | xargs --no-run-if-empty clang-format --dry-run -Werror
+
+      - name: Check module layering
+        run: python3 tools/check_layering.py
+
+      - name: Check DCO sign-off
+        if: github.event_name == 'pull_request'
+        run: tools/check_dco.sh "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}"
+
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux GCC Debug
+            os: ubuntu-24.04
+            preset: linux-gcc-debug
+          - name: Linux GCC Release
+            os: ubuntu-24.04
+            preset: linux-gcc-release
+          - name: Linux Clang Debug
+            os: ubuntu-24.04
+            preset: linux-clang-debug
+          - name: Linux Clang Release
+            os: ubuntu-24.04
+            preset: linux-clang-release
+          - name: Windows MSVC Debug
+            os: windows-latest
+            preset: windows-msvc-debug
+            configure_preset: windows-msvc
+          - name: Windows MSVC Release
+            os: windows-latest
+            preset: windows-msvc-release
+            configure_preset: windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.configure_preset || matrix.preset }} -DSPES_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+
+  sanitizers:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux ASan + UBSan
+            preset: linux-gcc-asan
+          - name: Linux TSan
+            preset: linux-gcc-tsan
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DSPES_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+
+  tidy:
+    name: clang-tidy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang clang-tidy
+
+      - name: Configure
+        run: cmake --preset linux-clang-debug
+
+      - name: Run clang-tidy
+        run: |
+          find engine -type f -name '*.cpp' -print0 \
+            | xargs -0 --no-run-if-empty clang-tidy -p build/linux-clang-debug --warnings-as-errors='*' --quiet
