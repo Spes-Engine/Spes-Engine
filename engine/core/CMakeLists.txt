@@ -8,6 +8,7 @@ configure_file(
 spes_add_module(core
     SOURCES
         src/assert.cpp
+        src/job_system.cpp
         src/log.cpp
         src/memory.cpp
         src/result.cpp
@@ -26,6 +27,7 @@ spes_add_module_tests(core
     SOURCES
         tests/test_assert.cpp
         tests/test_hash.cpp
+        tests/test_job_system.cpp
         tests/test_log.cpp
         tests/test_memory.cpp
         tests/test_result.cpp

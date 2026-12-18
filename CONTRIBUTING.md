@@ -43,6 +43,11 @@ Pull requests with unsigned commits cannot be merged. CI checks this automatical
 - Anything covered by an NDA, including **console SDK code, headers, documentation, or examples**. Console backends live in separate private modules and never appear in this repository.
 - Dependencies that are not permissively licensed (see below).
 
+## Versioning and commit titles
+
+- The engine is versioned `0.x.y` until its first release; `1.0.0` is reserved for that release. A landed feature bumps the minor component, a fix bumps the patch component. The canonical version lives in the top-level `CMakeLists.txt` (`project(... VERSION ...)`).
+- A commit that lands a version bump is titled with the version alone (for example `v0.2.0`), with the changes listed in the body. Other commits use a short imperative subject (for example `core: add arena allocator`).
+
 ## Development workflow
 
 1. Fork the repository and create a branch from `main`.

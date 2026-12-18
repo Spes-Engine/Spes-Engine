@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <limits>
 #include <memory_resource>
+#include <ostream>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -25,7 +27,8 @@ struct Counted {
 };
 
 struct alignas(64) OverAligned {
-    f32 values[4] = {};
+    // 16 floats == 64 bytes, so the struct needs no padding (MSVC C4324 with /WX).
+    f32 values[16] = {};
 };
 
 }  // namespace

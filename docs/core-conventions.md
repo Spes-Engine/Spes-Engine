@@ -59,3 +59,12 @@ std::pmr::vector<int> values(&resource);
 
 - Use `SPES_LOG_*` macros with a short category name. Messages are printf-style and truncated at 1024 characters.
 - A single sink receives all messages; sinks are called under a lock and must not log.
+
+## Jobs
+
+- Use `spes::JobSystem` (see `spes/core/job_system.h`) for parallel work. Submit with `submit(callable)` and get back a copyable `JobHandle`; use `parallelFor(count, grainSize, fn)` for chunked loops over a range, where `fn(begin, end)` runs per chunk.
+- Every worker owns a deque: the owner pushes/pops from the back (LIFO for nested jobs), idle workers steal from the front of other deques (FIFO), and submissions from non-worker threads go to a shared global deque. `JobHandle::wait()` helps execute queued work instead of blocking, so waiting on a job from a worker (or the main thread) cannot starve the pool.
+- **Tasks must not throw** (the engine has no exceptions) and a submitted task always runs exactly once — there is no cancellation in v1. Tasks may submit new jobs and wait on handles.
+- Destroying a `JobSystem` drains all queued and running work (including jobs submitted by running tasks) before joining. Never destroy a pool from one of its own workers, and never submit from a non-worker thread while the pool is being destroyed.
+- One `JobSystem` is expected to serve the whole engine (created early, destroyed at shutdown). Submission currently allocates the type-erased task and its state; revisit with a scratch-allocator path only when a profiler shows it matters.
+- Handles are invalid (and trivially complete) for empty tasks and empty `parallelFor` ranges. A typed, value-returning handle and dependency counters are deliberately not in v1 — add them when the render graph needs them.

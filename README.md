@@ -4,7 +4,7 @@
 
 **Spes Engine** is an open-source, cross-platform game engine focused on realistic real-time graphics, fast iteration, and freedom for developers to choose their own language and workflow.
 
-**Status: pre-alpha, in planning.** There is no usable code yet. This document describes where the project is headed and the decisions already made.
+**Status: pre-alpha foundation.** The `core` and `math` libraries and the job system exist and are tested on Windows and Linux; there is no renderer or playable scene yet. This document describes where the project is headed and the decisions already made.
 
 ---
 
@@ -143,8 +143,8 @@ cmake/
 **Phase A: Foundation**
 - [ ] Repository layout, CMake presets, CI for Windows and Linux (MSVC, Clang, GCC)
 - [x] Core: logging, assertions, error handling, allocators, string and hash utilities
-- [ ] Math library with tests
-- [ ] Job system (work-stealing thread pool)
+- [x] Math library with tests
+- [x] Job system (work-stealing thread pool)
 - [ ] Platform layer: window, input, filesystem, timing (SDL3)
 
 **Phase B: Rendering base**
@@ -204,6 +204,13 @@ cmake/
 *Milestone contents may shift as the project learns. Scope control is the main risk, so milestones are kept deliberately small.*
 
 ---
+
+## Versioning
+
+- The engine stays on `0.x.y` while it is in development (pre-release progress versions). **`1.0.0` is reserved for the first release** and must not be used before then.
+- A landed feature or roadmap chunk bumps the minor version (`0.1.0` core utilities, `0.2.0` job system, ...); a fix lands on the patch version (`0.2.1`, ...).
+- The canonical version is the `project(... VERSION ...)` in the top-level `CMakeLists.txt`; it feeds `spes/core/version.h` (`kVersionMajor/Minor/Patch`, `kVersionString`).
+- Commits for a version bump are titled with the version alone, e.g. `v0.2.0`, with the changes described in the body.
 
 ## Building
 

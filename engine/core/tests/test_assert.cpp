@@ -33,15 +33,19 @@ struct HandlerGuard {
 
 TEST_CASE("a passing assertion does not call the handler") {
     HandlerGuard guard;
-    SPES_ASSERT(1 + 1 == 2, "math works");
+    // Volatile so the conditions are not compile-time constants (MSVC C4127 with /WX).
+    volatile int one = 1;
+    volatile int two = 2;
+    SPES_ASSERT(one + one == two, "math works");
     CHECK(g_failureCount == 0);
 }
 
 TEST_CASE("a failing assertion reports expression, message and location") {
     HandlerGuard guard;
-    SPES_ASSERT(1 + 1 == 3, "math is broken");
+    volatile int one = 1;
+    SPES_ASSERT(one + one == 3, "math is broken");
     CHECK(g_failureCount == 1);
-    CHECK(std::strcmp(g_lastExpression, "1 + 1 == 3") == 0);
+    CHECK(std::strcmp(g_lastExpression, "one + one == 3") == 0);
     CHECK(std::strcmp(g_lastMessage, "math is broken") == 0);
     CHECK(g_lastLine > 0);
 }

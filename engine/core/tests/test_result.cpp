@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include <memory>
+#include <ostream>
 #include <string_view>
 
 #include "spes/core/result.h"

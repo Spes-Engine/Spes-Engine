@@ -28,9 +28,12 @@ jobs:
       - name: Install clang-format
         run: pip install clang-format==23.1.8
 
+      # Only directories that exist today. Listing a missing directory (the old "editor")
+      # makes find exit non-zero, and with pipefail that fails the job even when formatting
+      # is clean. Add new top-level source directories here as they appear.
       - name: Check formatting
         run: |
-          find engine tests editor tools -type f \( -name '*.h' -o -name '*.hpp' -o -name '*.cpp' \) 2>/dev/null \
+          find engine tests tools -type f \( -name '*.h' -o -name '*.hpp' -o -name '*.cpp' \) \
             | xargs --no-run-if-empty clang-format --dry-run -Werror
 
       - name: Check module layering
