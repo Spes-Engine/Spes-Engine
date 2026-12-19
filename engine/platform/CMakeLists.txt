@@ -14,7 +14,7 @@ set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
 # The platform layer uses video/keyboard/mouse/timer only. Everything else stays off to keep
 # SDL's build small and fast; enable subsystems here as later milestones need them (gamepad
-# input needs SDL_JOYSTICK/SDL_HIDAPI, the Vulkan RHI needs SDL_VULKAN).
+# input needs SDL_JOYSTICK/SDL_HIDAPI; the Vulkan RHI swapchain will enable SDL_VULKAN).
 set(SDL_AUDIO OFF CACHE BOOL "" FORCE)
 set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
 set(SDL_DIALOG OFF CACHE BOOL "" FORCE)
