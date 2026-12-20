@@ -18,6 +18,7 @@ enum class ErrorCode : u8 {
     AlreadyExists,
     IoError,
     Unsupported,
+    OutOfDate,  // a target (such as a swapchain) changed and must be recreated before use
 };
 
 const char* errorCodeName(ErrorCode code);

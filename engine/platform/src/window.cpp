@@ -61,6 +61,50 @@ i32 Window::height() const {
     return height;
 }
 
+i32 Window::pixelWidth() const {
+    i32 width = 0;
+    i32 height = 0;
+    if (m_impl != nullptr && m_impl->handle != nullptr) {
+        SDL_GetWindowSizeInPixels(m_impl->handle, &width, &height);
+    }
+    return width;
+}
+
+i32 Window::pixelHeight() const {
+    i32 width = 0;
+    i32 height = 0;
+    if (m_impl != nullptr && m_impl->handle != nullptr) {
+        SDL_GetWindowSizeInPixels(m_impl->handle, &width, &height);
+    }
+    return height;
+}
+
+NativeWindowHandle Window::nativeHandle() const {
+    NativeWindowHandle result;
+    if (m_impl == nullptr || m_impl->handle == nullptr) {
+        return result;
+    }
+
+    // SDL exposes each platform's handles as window properties; whichever are present identify the backend.
+    const SDL_PropertiesID properties = SDL_GetWindowProperties(m_impl->handle);
+    if (void* hwnd = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)) {
+        result.type = NativeWindowType::Win32;
+        result.window = hwnd;
+        result.display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, nullptr);
+    } else if (void* surface =
+                   SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr)) {
+        result.type = NativeWindowType::Wayland;
+        result.window = surface;
+        result.display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
+    } else if (const i64 x11Window = SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+               x11Window != 0) {
+        result.type = NativeWindowType::X11;
+        result.x11Window = static_cast<u64>(x11Window);
+        result.display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
+    }
+    return result;
+}
+
 const char* Window::title() const {
     return m_impl != nullptr ? m_impl->title.c_str() : "";
 }

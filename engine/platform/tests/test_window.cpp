@@ -145,3 +145,35 @@ TEST_CASE("polling events without a window returns no event") {
     CHECK_FALSE(pollEvent(event));
     CHECK(event.type == EventType::None);
 }
+
+TEST_CASE("pixel size and native handle of a window") {
+    PlatformGuard platform;
+    WindowConfig config;
+    config.width = 200;
+    config.height = 100;
+    config.visible = false;
+    Result<Window> result = createWindow(config);
+    if (!result) {
+        MESSAGE("skipped: no window could be created here");
+        return;
+    }
+    const Window window = std::move(result.value());
+
+    // Without display scaling the pixel size equals the window size; with scaling it is larger.
+    CHECK(window.pixelWidth() >= window.width());
+    CHECK(window.pixelHeight() >= window.height());
+    CHECK(window.pixelWidth() > 0);
+
+    // The dummy video driver (used in tests) has no native handle; real drivers provide one.
+    const NativeWindowHandle handle = window.nativeHandle();
+    if (handle.type == NativeWindowType::Unknown) {
+        CHECK(handle.window == nullptr);
+        CHECK(handle.x11Window == 0);
+    } else {
+        CHECK((handle.window != nullptr || handle.x11Window != 0));
+    }
+
+    const Window invalid;
+    CHECK(invalid.nativeHandle().type == NativeWindowType::Unknown);
+    CHECK(invalid.pixelWidth() == 0);
+}

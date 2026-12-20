@@ -1,101 +1,151 @@
 #pragma once
 
-#include <span>
+#include <memory>
 
 #include "spes/core/result.h"
-#include "spes/rhi/command_list.h"
+#include "spes/core/types.h"
 #include "spes/rhi/types.h"
 
 namespace spes::rhi {
 
-// Device is the single entry point to a graphics backend. It owns every resource and handle
-// created through it. Destruction of the Device destroys all live resources it owns (a valid
-// shutdown path); callers may still destroy resources explicitly earlier.
+enum class DeviceType : u8 { Other, IntegratedGpu, DiscreteGpu, VirtualGpu, Cpu };
+
+struct DeviceInfo {
+    char name[256] = {};
+    DeviceType type = DeviceType::Other;
+    u32 vendorId = 0;
+    u32 apiMajor = 0;
+    u32 apiMinor = 0;
+    u32 apiPatch = 0;
+};
+
+// Records GPU commands. Obtain one from Device::createCommandList(), then:
 //
-// Threading (v1): all Device and CommandList methods must be called from the same thread,
-// except where a backend documents otherwise. Command lists are independent objects but not
-// internally synchronized.
+//     commands->begin();
+//     ... record ...
+//     if (Result<void> result = commands->end(); !result) { ... }
+//     device.submit(*commands);
+//
+// Recording mistakes (an invalid handle, a resource in the wrong state, ...) are logged, the offending
+// command is skipped, and end() then returns an error. A command list must be destroyed before the
+// device that created it. Not thread-safe; use one command list per thread.
+class CommandList {
+public:
+    virtual ~CommandList() = default;
+
+    virtual void begin() = 0;
+    virtual Result<void> end() = 0;
+
+    // Moves a resource into `newState`, emitting whatever barrier is needed. The previous state is
+    // tracked automatically, so command lists must be submitted in the order they were recorded.
+    virtual void transition(BufferHandle buffer, ResourceState newState) = 0;
+    virtual void transition(TextureHandle texture, ResourceState newState) = 0;
+
+    // Copies. Buffers must be in CopySource / CopyDest, textures likewise.
+    virtual void copyBuffer(BufferHandle source, BufferHandle destination, usize sizeBytes,
+                            usize sourceOffset, usize destinationOffset) = 0;
+    // Whole texture, tightly packed rows, no padding.
+    virtual void copyBufferToTexture(BufferHandle source, TextureHandle destination) = 0;
+    virtual void copyTextureToBuffer(TextureHandle source, BufferHandle destination) = 0;
+
+    // Attachments must be in the RenderTarget (color) or DepthWrite (depth) state. Beginning a pass
+    // sets the viewport and scissor to cover the attachments.
+    virtual void beginRendering(const RenderPassDesc& pass) = 0;
+    virtual void endRendering() = 0;
+
+    virtual void setViewport(f32 x, f32 y, f32 width, f32 height, f32 minDepth, f32 maxDepth) = 0;
+    virtual void setScissor(i32 x, i32 y, u32 width, u32 height) = 0;
+
+    virtual void bindPipeline(PipelineHandle pipeline) = 0;
+    virtual void bindVertexBuffer(u32 slot, BufferHandle buffer, usize offsetBytes) = 0;
+    virtual void bindIndexBuffer(BufferHandle buffer, IndexType indexType, usize offsetBytes) = 0;
+    // Updates the bound pipeline's push constants (at offset 0). `sizeBytes` must be a multiple of 4
+    // and no larger than the pipeline's pushConstantBytes.
+    virtual void setPushConstants(const void* data, u32 sizeBytes) = 0;
+
+    virtual void draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) = 0;
+    virtual void drawIndexed(u32 indexCount, u32 instanceCount, u32 firstIndex, i32 vertexOffset,
+                             u32 firstInstance) = 0;
+};
+
+// The graphics device: creates resources and submits work. Resource creation functions return an
+// error instead of throwing; destroy functions ignore invalid or stale handles.
+//
+// submit() runs a command list and waits for it to finish, which suits offscreen work, tools, and
+// tests. Interactive rendering uses the asynchronous frame loop (beginFrame / endFrame) below.
 class Device {
 public:
     virtual ~Device() = default;
 
-    Device() = default;
-    Device(const Device&) = delete;
-    Device& operator=(const Device&) = delete;
-    Device(Device&&) = delete;
-    Device& operator=(Device&&) = delete;
-
-    // --- Resources ------------------------------------------------------------------------------
+    virtual const DeviceInfo& info() const = 0;
 
     virtual Result<BufferHandle> createBuffer(const BufferDesc& desc) = 0;
-    virtual void destroyBuffer(BufferHandle handle) = 0;
-    virtual Result<void> writeBuffer(BufferHandle handle, u64 offset, std::span<const std::byte> data) = 0;
+    virtual void destroyBuffer(BufferHandle buffer) = 0;
+    // Persistently mapped pointer for Upload and Readback buffers; nullptr otherwise.
+    virtual void* mapBuffer(BufferHandle buffer) = 0;
+    // Call after CPU writes to an Upload buffer (before submit) and before CPU reads of a Readback
+    // buffer (after the GPU finished). Harmless on memory that is coherent.
+    virtual void flushBuffer(BufferHandle buffer) = 0;
+    virtual void invalidateBuffer(BufferHandle buffer) = 0;
 
-    // Create a 2D texture. Only single-sample, single-layer, mip-1 textures are required in v1.
     virtual Result<TextureHandle> createTexture(const TextureDesc& desc) = 0;
-    virtual void destroyTexture(TextureHandle handle) = 0;
+    virtual void destroyTexture(TextureHandle texture) = 0;
 
-    virtual Result<SamplerHandle> createSampler(const SamplerDesc& desc) = 0;
-    virtual void destroySampler(SamplerHandle handle) = 0;
-
-    // --- Pipelines / descriptors -----------------------------------------------------------------
+    virtual Result<ShaderHandle> createShader(const ShaderDesc& desc) = 0;
+    virtual void destroyShader(ShaderHandle shader) = 0;
 
     virtual Result<PipelineHandle> createGraphicsPipeline(const GraphicsPipelineDesc& desc) = 0;
-    virtual void destroyPipeline(PipelineHandle handle) = 0;
+    virtual void destroyPipeline(PipelineHandle pipeline) = 0;
 
-    // Layout of set 0 for a graphics pipeline. Invalid when the pipeline has no descriptor bindings.
-    virtual DescriptorSetLayoutHandle descriptorLayout(PipelineHandle pipeline) const = 0;
+    virtual Result<std::unique_ptr<CommandList>> createCommandList() = 0;
+    // Submits the recorded commands and waits for them to finish.
+    virtual Result<void> submit(CommandList& commands) = 0;
+    virtual void waitIdle() = 0;
 
-    // Allocate a descriptor set for the given layout. The set stays valid until destroyDescriptorSet()
-    // or device destruction.
-    virtual Result<DescriptorSetHandle> createDescriptorSet(DescriptorSetLayoutHandle layout) = 0;
-    virtual void destroyDescriptorSet(DescriptorSetHandle handle) = 0;
+    // ---- Presentation -----------------------------------------------------------------------------
+    //
+    // Frame loop:
+    //
+    //     Result<TextureHandle> backbuffer = device.beginFrame(swapchain);
+    //     if (!backbuffer) { /* OutOfDate: resizeSwapchain(), then skip this frame */ }
+    //     CommandList& commands = *lists[device.frameSlot()];
+    //     commands.begin();
+    //     commands.transition(backbuffer.value(), ResourceState::RenderTarget);
+    //     ... render into the backbuffer ...
+    //     Result<void> presented = device.endFrame(swapchain, commands);   // do not call end() yourself
+    //
+    // The CPU may run ahead of the GPU by framesInFlight() frames. beginFrame() waits when it would run
+    // further ahead, and guarantees that the command list you used framesInFlight() frames ago (index
+    // frameSlot()) is finished and may be recorded again. endFrame() moves the backbuffer to the Present
+    // state, ends and submits the list, and presents. Destroying resources is safe at any time: the
+    // backend delays freeing them until the GPU is done with them.
 
-    // Write a uniform/storage buffer binding. The whole buffer is bound (offset 0, full range).
-    virtual void writeDescriptorBuffer(DescriptorSetHandle set, u32 binding, BufferHandle buffer) = 0;
-
-    // Write a combined image+sampler binding. The texture must have Sampled usage.
-    virtual void writeDescriptorTexture(DescriptorSetHandle set, u32 binding, TextureHandle texture,
-                                        SamplerHandle sampler) = 0;
-
-    // --- Swapchain ------------------------------------------------------------------------------
-
-    // Create a swapchain presenting to nativeWindow. On Vulkan nativeWindow is the SDL_Window* from
-    // platform Window::sdlHandle(). width/height of 0 mean "use the window's drawable size".
+    // Creates a swapchain for a window. Fails with Unsupported if the device cannot present.
     virtual Result<SwapchainHandle> createSwapchain(const SwapchainDesc& desc) = 0;
-    virtual void destroySwapchain(SwapchainHandle handle) = 0;
+    // Waits for the GPU to go idle, then destroys the swapchain.
+    virtual void destroySwapchain(SwapchainHandle swapchain) = 0;
+    // Recreates the swapchain for a new drawable size (pixels). The format may not change, but the
+    // backbuffer handles do. Fails (OutOfRange) for a zero size, for example while minimized. Must not
+    // be called between beginFrame() and endFrame().
+    virtual Result<void> resizeSwapchain(SwapchainHandle swapchain, u32 width, u32 height) = 0;
+    virtual SwapchainInfo swapchainInfo(SwapchainHandle swapchain) const = 0;
 
-    // Recreate swapchain images for a new size (pass the window's current drawable size; 0,0 is
-    // valid for a minimized window and yields OutOfDate on acquire). Safe to call between frames.
-    virtual Result<void> resizeSwapchain(SwapchainHandle handle, u32 width, u32 height) = 0;
+    virtual u32 framesInFlight() const = 0;
 
-    virtual Format swapchainFormat(SwapchainHandle handle) const = 0;
-    virtual Extent2D swapchainExtent(SwapchainHandle handle) const = 0;
+    // Starts a frame and returns this frame's backbuffer (a texture in the Undefined state, usable as
+    // a RenderTarget, and as a CopySource when the surface allows it). Only one frame can be open at a
+    // time. Returns ErrorCode::OutOfDate when the swapchain no longer matches its window; resize it and
+    // try again next frame.
+    virtual Result<TextureHandle> beginFrame(SwapchainHandle swapchain) = 0;
+    // Index (0 to framesInFlight() - 1) of the open frame, for choosing a per-frame command list.
+    virtual u32 frameSlot() const = 0;
+    // Finishes the frame: `commands` must still be recording (begun, not ended). If it contains
+    // recording errors the frame is still presented (cleared to whatever it was) and the error is
+    // returned. Also returns OutOfDate if the swapchain became outdated while presenting.
+    virtual Result<void> endFrame(SwapchainHandle swapchain, CommandList& commands) = 0;
 
-    // Acquire the next image to render into. Returns OutOfDate when the swapchain must be resized
-    // (window minimized/resized) -- recreate via resizeSwapchain() and retry. The image is ready
-    // for color-attachment use when the submitted command list that writes it executes (the
-    // backend handles the acquire/present synchronization).
-    virtual Result<TextureHandle> acquireNextImage(SwapchainHandle handle) = 0;
-
-    // Present the most recently acquired image. Returns OutOfDate/Suboptimal when the swapchain
-    // should be recreated; Suboptimal still presented the image.
-    virtual Result<void> present(SwapchainHandle handle) = 0;
-
-    // --- Commands / submission ------------------------------------------------------------------
-
-    virtual Result<CommandListHandle> createCommandList() = 0;
-    virtual void destroyCommandList(CommandListHandle handle) = 0;
-    virtual CommandList* commandList(CommandListHandle handle) = 0;
-    virtual const CommandList* commandList(CommandListHandle handle) const = 0;
-
-    // Submit a recorded command list for execution. Submission is ordered; work submitted earlier
-    // is visible to later submissions. The list becomes consumed until begin() is called on it again.
-    virtual Result<void> submit(CommandListHandle handle) = 0;
-
-    // Wait for all submitted GPU work to complete. Required before destroying resources that may
-    // still be referenced by in-flight work.
-    virtual Result<void> waitIdle() = 0;
+    // Number of errors reported by the graphics API's validation tooling (0 when it is disabled).
+    virtual u32 diagnosticErrorCount() const = 0;
 };
 
 }  // namespace spes::rhi

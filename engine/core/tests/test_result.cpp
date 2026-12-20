@@ -65,6 +65,7 @@ TEST_CASE("Result supports move-only values") {
 TEST_CASE("error code names") {
     CHECK(std::string_view(errorCodeName(ErrorCode::NotFound)) == "NotFound");
     CHECK(std::string_view(errorCodeName(ErrorCode::OutOfMemory)) == "OutOfMemory");
+    CHECK(std::string_view(errorCodeName(ErrorCode::OutOfDate)) == "OutOfDate");
     CHECK(std::string_view(errorCodeName(ErrorCode::Unknown)) == "Unknown");
 }
 

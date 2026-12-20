@@ -148,8 +148,10 @@ cmake/
 - [x] Platform layer: window, input, filesystem, timing (SDL3)
 
 **Phase B: Rendering base**
-- [ ] RHI interface and Vulkan backend
-- [ ] Slang integration: SPIR-V output, reflection, shader hot reload
+- [x] RHI interface and Vulkan backend: device, buffers, textures, shaders, pipelines, command lists (headless)
+- [x] Swapchain and presentation: native window handles, frames in flight, resizing, deferred destruction, triangle sample
+- [x] Slang integration: shaders compiled to SPIR-V at build time
+- [ ] Shader reflection and hot reload
 - [ ] Render graph v1
 - [ ] Triangle → textured mesh → camera
 
@@ -227,6 +229,12 @@ ctest --preset linux-gcc-debug           # run unit tests
 On Windows, use the `windows-msvc` configure preset with the `windows-msvc-debug` or `windows-msvc-release` build and test presets. Sanitizer presets (`linux-gcc-asan`, `linux-gcc-tsan`) are available on Linux.
 
 Useful options: `-DSPES_WARNINGS_AS_ERRORS=ON` (used in CI), `-DSPES_FORCE_ASSERTS=ON` (keep assertions in Release), `-DSPES_BUILD_TESTS=OFF`.
+
+The first configure downloads two things (both hash-verified): SDL3 and the Slang shader compiler (about 85 MB). Slang is skipped if you pass `-DSPES_SLANGC=/path/to/slangc` or `-DSPES_FETCH_SLANG=OFF`.
+
+Samples live in `samples/` and are built by default (`-DSPES_BUILD_SAMPLES=OFF` to skip). Run the triangle with `build/<preset>/samples/triangle/spes_sample_triangle`. Its smoke test opens a real window, so on a Linux machine without a display it uses `xvfb-run` (`sudo apt install xvfb xauth`).
+
+The graphics tests need a Vulkan 1.3 device. Without one they skip themselves, and setting `SPES_REQUIRE_GPU=1` turns a missing device into a failure. On Linux machines without a GPU, a software driver works: `sudo apt install mesa-vulkan-drivers libvulkan1 vulkan-validationlayers` (CI does exactly this).
 
 ## Contributing
 

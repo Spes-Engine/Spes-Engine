@@ -17,9 +17,10 @@ ALLOWED_DEPENDENCIES = {
     "platform": {"core", "math"},
     "rhi": {"core", "math"},
     "rhi_vulkan": {"core", "math", "rhi"},
+    "shader": {"core"},
     "assets": {"core", "math", "platform"},
     "scene": {"core", "math"},
-    "render": {"core", "math", "rhi", "assets"},
+    "render": {"core", "math", "rhi", "assets", "shader"},
     "runtime": {"core", "math", "platform", "rhi", "render", "assets", "scene"},
     "capi": {"core", "math", "platform", "rhi", "render", "assets", "scene", "runtime"},
 }

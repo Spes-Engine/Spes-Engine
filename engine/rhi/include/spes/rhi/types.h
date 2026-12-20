@@ -1,53 +1,94 @@
 #pragma once
 
-#include <span>
+#include <type_traits>
 
 #include "spes/core/types.h"
 
+// API-agnostic types for the render hardware interface (RHI). Nothing in this module refers to a
+// specific graphics API; backends (Vulkan today, Metal later) translate these descriptions.
 namespace spes::rhi {
 
-// ---- Formats -----------------------------------------------------------------------------------
+// ---- Flag enums ------------------------------------------------------------------------------------
 
-// Texture/vertex formats understood by the RHI. Backend-specific formats stay out of this list;
-// a backend that cannot provide a format fails resource creation with Unsupported.
+// Enums opt in to the bit operators below by specializing EnableFlags (see BufferUsage).
+template <typename EnumType> struct EnableFlags : std::false_type {};
+
+template <typename EnumType>
+    requires EnableFlags<EnumType>::value
+constexpr EnumType operator|(EnumType a, EnumType b) {
+    using Underlying = std::underlying_type_t<EnumType>;
+    return static_cast<EnumType>(
+        static_cast<Underlying>(static_cast<Underlying>(a) | static_cast<Underlying>(b)));
+}
+
+template <typename EnumType>
+    requires EnableFlags<EnumType>::value
+constexpr EnumType operator&(EnumType a, EnumType b) {
+    using Underlying = std::underlying_type_t<EnumType>;
+    return static_cast<EnumType>(
+        static_cast<Underlying>(static_cast<Underlying>(a) & static_cast<Underlying>(b)));
+}
+
+template <typename EnumType>
+    requires EnableFlags<EnumType>::value
+constexpr EnumType& operator|=(EnumType& a, EnumType b) {
+    a = a | b;
+    return a;
+}
+
+// True when every bit of `flag` is set in `value`.
+template <typename EnumType>
+    requires EnableFlags<EnumType>::value
+constexpr bool hasFlag(EnumType value, EnumType flag) {
+    return (value & flag) == flag;
+}
+
+// ---- Handles ---------------------------------------------------------------------------------------
+
+// Resources are referred to by small generational handles, not pointers. A handle whose resource was
+// destroyed is detected (and rejected) instead of dangling. The default handle is invalid.
+template <typename Tag> struct Handle {
+    u32 index = 0;
+    u32 generation = 0;  // 0 means "no resource"
+
+    constexpr bool isValid() const { return generation != 0; }
+    constexpr bool operator==(const Handle&) const = default;
+};
+
+using BufferHandle = Handle<struct BufferTag>;
+using TextureHandle = Handle<struct TextureTag>;
+using ShaderHandle = Handle<struct ShaderTag>;
+using PipelineHandle = Handle<struct PipelineTag>;
+using SwapchainHandle = Handle<struct SwapchainTag>;
+
+// ---- Formats ---------------------------------------------------------------------------------------
+
 enum class Format : u8 {
-    Undefined = 0,
-    R8G8B8A8_UNorm,
-    R8G8B8A8_Srgb,
-    B8G8R8A8_UNorm,
-    B8G8R8A8_Srgb,
-    R16G16B16A16_Sfloat,
-    R32G32B32A32_Sfloat,
-    R8_UNorm,
-    R16_Sfloat,
-    R32_Sfloat,
-    R32G32_Sfloat,
-    D16_UNorm,
-    D24_UNorm_S8_UInt,
-    D32_Sfloat,
-    Count,
+    Undefined,
+    R8Unorm,
+    RG8Unorm,
+    RGBA8Unorm,
+    RGBA8Srgb,
+    BGRA8Unorm,
+    BGRA8Srgb,
+    R16Float,
+    RG16Float,
+    RGBA16Float,
+    R32Float,
+    RG32Float,
+    RGB32Float,
+    RGBA32Float,
+    R32Uint,
+    D32Float,
 };
 
-// Bytes occupied by one texel (single sample). Returns 0 for Undefined.
-usize formatBlockSize(Format format);
+// Bytes occupied by one texel (or one vertex attribute of this format). 0 for Undefined.
+usize formatSizeBytes(Format format);
+bool isDepthFormat(Format format);
+bool isSrgbFormat(Format format);
+const char* formatName(Format format);
 
-bool formatIsDepthStencil(Format format);
-
-struct Extent2D {
-    u32 width = 0;
-    u32 height = 0;
-
-    constexpr bool operator==(const Extent2D&) const = default;
-};
-
-struct Color {
-    f32 r = 0.0f;
-    f32 g = 0.0f;
-    f32 b = 0.0f;
-    f32 a = 1.0f;
-};
-
-// ---- Usage flags ---------------------------------------------------------------------------------
+// ---- Resources -------------------------------------------------------------------------------------
 
 enum class BufferUsage : u8 {
     None = 0,
@@ -56,137 +97,79 @@ enum class BufferUsage : u8 {
     Uniform = 1u << 2,
     Storage = 1u << 3,
     CopySource = 1u << 4,
-    CopyDestination = 1u << 5,
-    Indirect = 1u << 6,
+    CopyDest = 1u << 5,
 };
+template <> struct EnableFlags<BufferUsage> : std::true_type {};
 
 enum class TextureUsage : u8 {
     None = 0,
     Sampled = 1u << 0,
-    StorageImage = 1u << 1,
-    CopySource = 1u << 2,
-    CopyDestination = 1u << 3,
-    ColorAttachment = 1u << 4,
-    DepthAttachment = 1u << 5,
+    RenderTarget = 1u << 1,
+    DepthStencil = 1u << 2,
+    Storage = 1u << 3,
+    CopySource = 1u << 4,
+    CopyDest = 1u << 5,
 };
+template <> struct EnableFlags<TextureUsage> : std::true_type {};
 
-enum class ShaderStage : u8 {
-    None = 0,
-    Vertex = 1u << 0,
-    Fragment = 1u << 1,
-    Compute = 1u << 2,
+enum class MemoryType : u8 {
+    GpuOnly,   // fastest for the GPU; not CPU accessible
+    Upload,    // CPU writes, GPU reads; persistently mapped
+    Readback,  // GPU writes, CPU reads; persistently mapped
 };
-
-inline constexpr u8 flagsToBits(u8 value) {
-    return value;
-}
-
-template <typename Flags> constexpr u8 combineFlags(Flags a, Flags b) {
-    return static_cast<u8>(static_cast<u8>(a) | static_cast<u8>(b));
-}
-
-template <typename Flags> constexpr bool hasFlag(u8 flags, Flags flag) {
-    return (flags & static_cast<u8>(flag)) != 0;
-}
-
-// ---- Resource descriptors ------------------------------------------------------------------------
 
 struct BufferDesc {
-    u64 size = 0;
-    u8 usage = static_cast<u8>(BufferUsage::CopySource) | static_cast<u8>(BufferUsage::CopyDestination);
-    bool cpuWritable = false;  // memory is host-visible; writeBuffer() may be used
-    bool cpuReadable = false;  // memory is host-visible; readBuffer() may be used
+    usize size = 0;
+    BufferUsage usage = BufferUsage::None;
+    MemoryType memory = MemoryType::GpuOnly;
     const char* debugName = nullptr;
 };
 
 struct TextureDesc {
+    u32 width = 1;
+    u32 height = 1;
     Format format = Format::Undefined;
-    u32 width = 0;
-    u32 height = 0;
-    u32 depth = 1;
-    u32 mipLevels = 1;
-    u32 arrayLayers = 1;
-    u8 usage = static_cast<u8>(TextureUsage::Sampled) | static_cast<u8>(TextureUsage::CopyDestination);
+    TextureUsage usage = TextureUsage::None;
     const char* debugName = nullptr;
 };
 
-enum class Filter : u8 {
-    Nearest,
-    Linear,
+// How a resource is currently being used. Command lists track each resource's state and emit the
+// needed barrier when you call transition(). Not every state applies to both buffers and textures.
+enum class ResourceState : u8 {
+    Undefined,  // contents are not preserved when leaving this state
+    CopySource,
+    CopyDest,
+    VertexBuffer,    // buffers only
+    IndexBuffer,     // buffers only
+    ConstantBuffer,  // buffers only
+    ShaderRead,
+    ShaderWrite,
+    RenderTarget,  // textures only
+    DepthWrite,    // textures only
+    DepthRead,     // textures only
+    Present,       // textures only
 };
 
-enum class AddressMode : u8 {
-    Repeat,
-    MirroredRepeat,
-    ClampToEdge,
-};
+const char* resourceStateName(ResourceState state);
 
-struct SamplerDesc {
-    Filter magFilter = Filter::Linear;
-    Filter minFilter = Filter::Linear;
-    AddressMode addressU = AddressMode::Repeat;
-    AddressMode addressV = AddressMode::Repeat;
-    AddressMode addressW = AddressMode::Repeat;
-    f32 maxAnisotropy = 1.0f;
-};
+// ---- Shaders and pipelines -------------------------------------------------------------------------
 
-// ---- Handles -------------------------------------------------------------------------------------
-//
-// Handles are small copyable tokens owned by the Device that created them. They stay valid
-// until the matching destroy call (or device destruction). Using a handle on a different
-// device, or after destruction, is a programming error: backends log and ignore it in
-// release builds and assert in debug builds. The default handle (id 0) is always invalid.
-
-#define SPES_RHI_HANDLE(Name)                                                                                \
-    struct Name {                                                                                            \
-        u64 id = 0;                                                                                          \
-        constexpr bool isValid() const { return id != 0; }                                                   \
-        constexpr explicit operator bool() const { return isValid(); }                                       \
-        constexpr bool operator==(const Name&) const = default;                                              \
-    }
-
-SPES_RHI_HANDLE(BufferHandle);
-SPES_RHI_HANDLE(TextureHandle);
-SPES_RHI_HANDLE(SwapchainHandle);
-SPES_RHI_HANDLE(SamplerHandle);
-SPES_RHI_HANDLE(PipelineHandle);
-SPES_RHI_HANDLE(CommandListHandle);
-SPES_RHI_HANDLE(FenceHandle);
-SPES_RHI_HANDLE(DescriptorSetLayoutHandle);
-SPES_RHI_HANDLE(DescriptorSetHandle);
-
-#undef SPES_RHI_HANDLE
-
-// ---- Swapchain -----------------------------------------------------------------------------------
-
-enum class PresentMode : u8 {
-    Fifo,       // vsync (always available in Vulkan)
-    Mailbox,    // triple-buffered, low latency (falls back to Fifo when unavailable)
-    Immediate,  // no vsync, tearing possible (falls back to Fifo when unavailable)
-};
-
-struct SwapchainDesc {
-    // Backend-interpreted native window token. The Vulkan backend expects the SDL_Window*
-    // obtained from platform Window::sdlHandle().
-    void* nativeWindow = nullptr;
-    u32 width = 0;  // 0 = take the window's current size
-    u32 height = 0;
-    Format preferredFormat = Format::B8G8R8A8_Srgb;
-    PresentMode presentMode = PresentMode::Fifo;
+// A shader module holding compiled code (SPIR-V for the Vulkan backend). One module can contain
+// several entry points; pipelines select them by name.
+struct ShaderDesc {
+    const u32* code = nullptr;
+    usize codeSizeBytes = 0;
     const char* debugName = nullptr;
 };
 
-// ---- Pipelines -----------------------------------------------------------------------------------
+inline constexpr u32 kMaxColorAttachments = 4;
+inline constexpr u32 kMaxVertexBindings = 4;
+inline constexpr u32 kMaxVertexAttributes = 16;
+inline constexpr u32 kMaxPushConstantBytes = 128;
 
-enum class VertexInputRate : u8 {
-    PerVertex,
-    PerInstance,
-};
-
-struct VertexBufferLayout {
-    u32 binding = 0;
+struct VertexBinding {
     u32 stride = 0;
-    VertexInputRate inputRate = VertexInputRate::PerVertex;
+    bool perInstance = false;
 };
 
 struct VertexAttribute {
@@ -196,78 +179,97 @@ struct VertexAttribute {
     u32 offset = 0;
 };
 
-enum class DescriptorType : u8 {
-    UniformBuffer,
-    StorageBuffer,
-    CombinedImageSampler,
-};
+enum class PrimitiveTopology : u8 { TriangleList, TriangleStrip, LineList, PointList };
+enum class CullMode : u8 { None, Front, Back };
+enum class FrontFace : u8 { CounterClockwise, Clockwise };
+enum class CompareOp : u8 { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
 
-struct DescriptorBindingDesc {
-    u32 binding = 0;
-    DescriptorType type = DescriptorType::UniformBuffer;
-    u32 count = 1;
-    u8 stages = static_cast<u8>(ShaderStage::Vertex);  // ShaderStage flags
-};
-
-// Graphics pipeline creation. Rendering state that is fixed for v1 (documented in
-// docs/rhi.md): triangle list topology, CCW front face with back-face culling, no blending,
-// dynamic viewport/scissor set from the render target size when rendering begins, depth test
-// (less-or-equal, depth write on) enabled exactly when depthAttachmentFormat is set.
 struct GraphicsPipelineDesc {
-    std::span<const u8> vertexShaderSpirv;
-    std::span<const u8> fragmentShaderSpirv;
+    ShaderHandle vertexShader;
+    const char* vertexEntry = "vsMain";
+    ShaderHandle fragmentShader;
+    const char* fragmentEntry = "fsMain";
 
-    std::span<const VertexAttribute> attributes;
-    std::span<const VertexBufferLayout> vertexBuffers;
+    VertexBinding vertexBindings[kMaxVertexBindings];
+    u32 vertexBindingCount = 0;
+    VertexAttribute vertexAttributes[kMaxVertexAttributes];
+    u32 vertexAttributeCount = 0;
 
-    // Single descriptor set (binding set 0), created by the backend from these bindings and
-    // owned by the pipeline. Descriptor sets for it are created with createDescriptorSet()
-    // using descriptorLayout() of the resulting pipeline -- see Device.
-    std::span<const DescriptorBindingDesc> descriptorBindings;
+    PrimitiveTopology topology = PrimitiveTopology::TriangleList;
+    CullMode cullMode = CullMode::Back;
+    FrontFace frontFace = FrontFace::CounterClockwise;
 
-    u32 pushConstantBytes = 0;
-    u8 pushConstantStages = 0;  // ShaderStage flags; required when pushConstantBytes > 0
+    bool depthTest = false;
+    bool depthWrite = false;
+    CompareOp depthCompare = CompareOp::GreaterEqual;  // the engine uses reverse-Z
 
-    Format colorAttachmentFormat = Format::Undefined;
-    Format depthAttachmentFormat = Format::Undefined;
+    bool blendEnable = false;  // standard source-alpha blending on every color target
+
+    Format colorFormats[kMaxColorAttachments];
+    u32 colorFormatCount = 0;
+    Format depthFormat = Format::Undefined;
+
+    u32 pushConstantBytes = 0;  // at most kMaxPushConstantBytes, a multiple of 4
     const char* debugName = nullptr;
 };
 
-// ---- Rendering -----------------------------------------------------------------------------------
+// ---- Presentation ----------------------------------------------------------------------------------
 
-enum class LoadOp : u8 {
-    Load,
-    Clear,
-    DontCare,
+// The operating system's handles for a window, as plain data (the platform layer provides them; the RHI
+// deliberately does not depend on it). Which fields apply depends on `kind`:
+//   Win32:   display = HINSTANCE, window = HWND
+//   X11:     display = Display*,  x11Window = the X11 Window id
+//   Wayland: display = wl_display*, window = wl_surface*
+enum class NativeWindowKind : u8 { Unknown, Win32, X11, Wayland };
+
+struct NativeWindow {
+    NativeWindowKind kind = NativeWindowKind::Unknown;
+    void* display = nullptr;
+    void* window = nullptr;
+    u64 x11Window = 0;
 };
 
-enum class StoreOp : u8 {
-    Store,
-    DontCare,
+struct SwapchainDesc {
+    NativeWindow window;
+    // Size in pixels (use the window's drawable size, not its logical size). Must be non-zero.
+    u32 width = 0;
+    u32 height = 0;
+    // Wait for the display's refresh (no tearing). When false, presents as fast as possible.
+    bool vsync = true;
+    const char* debugName = nullptr;
 };
+
+struct SwapchainInfo {
+    u32 width = 0;
+    u32 height = 0;
+    Format format = Format::Undefined;  // Undefined for an invalid handle
+    u32 imageCount = 0;
+};
+
+// ---- Rendering -------------------------------------------------------------------------------------
+
+enum class LoadOp : u8 { Load, Clear, DontCare };
+enum class StoreOp : u8 { Store, DontCare };
+enum class IndexType : u8 { Uint16, Uint32 };
 
 struct ColorAttachment {
     TextureHandle texture;
     LoadOp loadOp = LoadOp::Clear;
     StoreOp storeOp = StoreOp::Store;
-    Color clearColor;
+    f32 clearValue[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 };
 
 struct DepthAttachment {
-    TextureHandle texture;
+    TextureHandle texture;  // an invalid handle means "no depth attachment"
     LoadOp loadOp = LoadOp::Clear;
-    StoreOp storeOp = StoreOp::DontCare;
-    f32 clearDepth = 1.0f;
+    StoreOp storeOp = StoreOp::Store;
+    f32 clearDepth = 0.0f;  // reverse-Z: the far plane is 0
 };
 
-struct RenderingDesc {
-    std::span<const ColorAttachment> colorAttachments;
-    const DepthAttachment* depthAttachment = nullptr;
-};
-
-enum class IndexType : u8 {
-    Uint16,
-    Uint32,
+struct RenderPassDesc {
+    ColorAttachment colorAttachments[kMaxColorAttachments];
+    u32 colorAttachmentCount = 0;
+    DepthAttachment depthAttachment;
 };
 
 }  // namespace spes::rhi

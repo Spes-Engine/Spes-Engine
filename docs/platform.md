@@ -17,6 +17,17 @@ Layering (enforced by `tools/check_layering.py`): `platform` may depend on `core
 - `keyRepeat` events never create new press edges. `quitRequested()` is sticky; `windowCloseRequested()` is a per-frame edge.
 - Not yet in v1: text input, gamepad (SDL_JOYSTICK/SDL_HIDAPI are built OFF — enable in `engine/platform/CMakeLists.txt` when needed), and native window handles for the RHI (Phase B will expose what Vulkan surface creation needs).
 
+### Pixel size and native handles
+
+`Window::width()` / `height()` are in window units; `pixelWidth()` / `pixelHeight()` give the drawable size in
+pixels, which differs on high-DPI displays. Use the pixel size for swapchains and render targets.
+
+`Window::nativeHandle()` returns the operating system's own handles (`NativeWindowHandle`: Win32 `HWND`
+and `HINSTANCE`, X11 `Display*` and window id, or Wayland `wl_display*` and `wl_surface*`), which a graphics
+API needs to create a surface. The type is `Unknown` where no native handle exists (for example SDL's dummy
+video driver). The RHI deliberately does not depend on the platform layer, so the application converts
+`NativeWindowHandle` to `rhi::NativeWindow` (see `samples/triangle/main.cpp`).
+
 ## Filesystem
 
 - All paths are UTF-8 on every platform, including Windows (the implementation converts; do not pass locale-encoded paths).

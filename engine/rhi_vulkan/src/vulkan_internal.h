@@ -1,0 +1,286 @@
+#pragma once
+
+#include <volk.h>
+
+#include <atomic>
+#include <memory>
+
+#include <vk_mem_alloc.h>
+
+#include "spes/core/log.h"
+#include "spes/core/memory.h"
+#include "spes/core/memory_resource.h"
+#include "spes/rhi/device.h"
+#include "spes/rhi/handle_pool.h"
+#include "spes/rhi_vulkan/vulkan_device.h"
+#include "vulkan_surface.h"
+
+namespace spes::rhi::vulkan {
+
+inline constexpr const char* kLogCategory = "rhi.vulkan";
+
+class VulkanCommandList;
+
+// Vulkan structures start with an sType tag. This creates a zero-initialized one with the tag set,
+// which keeps strict "missing initializer" warnings quiet (unlike brace-initializing only sType).
+template <typename Structure> Structure makeInfo(VkStructureType type) {
+    Structure info{};
+    info.sType = type;
+    return info;
+}
+
+// ---- Native resource records -----------------------------------------------------------------------
+
+struct BufferRecord {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
+    usize size = 0;
+    BufferUsage usage = BufferUsage::None;
+    MemoryType memory = MemoryType::GpuOnly;
+    void* mapped = nullptr;
+    ResourceState state = ResourceState::Undefined;
+};
+
+struct TextureRecord {
+    VkImage image = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
+    u32 width = 0;
+    u32 height = 0;
+    Format format = Format::Undefined;
+    TextureUsage usage = TextureUsage::None;
+    VkImageAspectFlags aspect = 0;
+    ResourceState state = ResourceState::Undefined;
+    bool owned = true;  // false for swapchain images, which the swapchain owns
+};
+
+struct ShaderRecord {
+    VkShaderModule module = VK_NULL_HANDLE;
+};
+
+struct PipelineRecord {
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    u32 pushConstantBytes = 0;
+};
+
+inline constexpr u32 kFramesInFlight = 2;
+inline constexpr u32 kMaxSwapchainImages = 8;
+
+struct SwapchainRecord {
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+    VkFormat vkFormat = VK_FORMAT_UNDEFINED;
+    Format format = Format::Undefined;
+    u32 width = 0;
+    u32 height = 0;
+    bool vsync = true;
+    u32 imageCount = 0;
+    TextureHandle images[kMaxSwapchainImages];
+    // One per image: presenting waits on the semaphore its image's rendering signals.
+    VkSemaphore renderFinished[kMaxSwapchainImages] = {};
+};
+
+// Synchronization for one of the frames the CPU may have in flight.
+struct FrameSlot {
+    VkFence fence = VK_NULL_HANDLE;  // signaled when the GPU finished this slot's last frame
+    VkSemaphore imageAvailable = VK_NULL_HANDLE;
+    u64 serial = 0;  // serial of the frame last submitted from this slot
+};
+
+struct OpenFrame {
+    bool open = false;
+    SwapchainHandle swapchain;
+    u32 imageIndex = 0;
+    TextureHandle backbuffer;
+};
+
+// Native objects whose destruction waits until the GPU can no longer be using them.
+struct PendingDeletion {
+    u64 serial = 0;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation bufferAllocation = nullptr;
+    VkImage image = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VmaAllocation imageAllocation = nullptr;
+    VkShaderModule shader = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+};
+
+// ---- Translation helpers (vulkan_device.cpp) -------------------------------------------------------
+
+VkFormat toVkFormat(Format format);
+
+// Pipeline stage, access and (for images) layout that correspond to a resource state.
+struct StateInfo {
+    VkPipelineStageFlags2 stages = 0;
+    VkAccessFlags2 access = 0;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+};
+StateInfo stateInfo(ResourceState state);
+
+// ---- Device ----------------------------------------------------------------------------------------
+
+class VulkanDevice final : public Device {
+public:
+    static Result<std::unique_ptr<VulkanDevice>> create(const VulkanDeviceDesc& desc);
+    ~VulkanDevice() override;
+
+    const DeviceInfo& info() const override { return m_info; }
+
+    Result<BufferHandle> createBuffer(const BufferDesc& desc) override;
+    void destroyBuffer(BufferHandle buffer) override;
+    void* mapBuffer(BufferHandle buffer) override;
+    void flushBuffer(BufferHandle buffer) override;
+    void invalidateBuffer(BufferHandle buffer) override;
+
+    Result<TextureHandle> createTexture(const TextureDesc& desc) override;
+    void destroyTexture(TextureHandle texture) override;
+
+    Result<ShaderHandle> createShader(const ShaderDesc& desc) override;
+    void destroyShader(ShaderHandle shader) override;
+
+    Result<PipelineHandle> createGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
+    void destroyPipeline(PipelineHandle pipeline) override;
+
+    Result<std::unique_ptr<CommandList>> createCommandList() override;
+    Result<void> submit(CommandList& commands) override;
+    void waitIdle() override;
+
+    Result<SwapchainHandle> createSwapchain(const SwapchainDesc& desc) override;
+    void destroySwapchain(SwapchainHandle swapchain) override;
+    Result<void> resizeSwapchain(SwapchainHandle swapchain, u32 width, u32 height) override;
+    SwapchainInfo swapchainInfo(SwapchainHandle swapchain) const override;
+    u32 framesInFlight() const override { return kFramesInFlight; }
+    Result<TextureHandle> beginFrame(SwapchainHandle swapchain) override;
+    u32 frameSlot() const override { return m_frameIndex; }
+    Result<void> endFrame(SwapchainHandle swapchain, CommandList& commands) override;
+
+    u32 diagnosticErrorCount() const override { return m_diagnosticErrors.load(); }
+
+    // Used by VulkanCommandList.
+    VkDevice device() const { return m_device; }
+    VkCommandPool commandPool() const { return m_commandPool; }
+    BufferRecord* findBuffer(BufferHandle handle) { return m_buffers.get(handle); }
+    TextureRecord* findTexture(TextureHandle handle) { return m_textures.get(handle); }
+    PipelineRecord* findPipeline(PipelineHandle handle) { return m_pipelines.get(handle); }
+    std::pmr::memory_resource* resource() { return &m_resource; }
+
+private:
+    VulkanDevice();
+    Result<void> initialize(const VulkanDeviceDesc& desc);
+    void setDebugName(VkObjectType type, u64 handle, const char* name);
+    void destroyBufferRecord(BufferRecord& record);
+    void destroyTextureRecord(TextureRecord& record);
+
+    // Deferred destruction: native objects used by frames still in flight are kept until those frames
+    // finish. Without frames in flight they are destroyed immediately.
+    void retire(PendingDeletion deletion);
+    void destroyNow(const PendingDeletion& deletion);
+    void flushDeletions();
+
+    Result<void> buildSwapchain(SwapchainRecord& record, u32 width, u32 height);
+    void destroySwapchainImages(SwapchainRecord& record);
+    void destroySwapchainRecord(SwapchainRecord& record);
+    std::unique_ptr<VulkanCommandList> allocateCommandList();
+
+    // Declared first so it outlives the pools that allocate from it.
+    AllocatorResource m_resource;
+
+    VkInstance m_instance = VK_NULL_HANDLE;
+    VkDebugUtilsMessengerEXT m_messenger = VK_NULL_HANDLE;
+    VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
+    VkDevice m_device = VK_NULL_HANDLE;
+    VkQueue m_queue = VK_NULL_HANDLE;
+    u32 m_queueFamily = 0;
+    VmaAllocator m_allocator = nullptr;
+    VkCommandPool m_commandPool = VK_NULL_HANDLE;
+    VkFence m_submitFence = VK_NULL_HANDLE;
+    bool m_debugUtils = false;
+    bool m_surfaceSupported = false;    // VK_KHR_surface and a platform surface extension are enabled
+    bool m_swapchainSupported = false;  // VK_KHR_swapchain is enabled on the device
+
+    DeviceInfo m_info;
+    std::atomic<u32> m_diagnosticErrors{0};
+
+    HandlePool<BufferRecord, BufferHandle> m_buffers;
+    HandlePool<TextureRecord, TextureHandle> m_textures;
+    HandlePool<ShaderRecord, ShaderHandle> m_shaders;
+    HandlePool<PipelineRecord, PipelineHandle> m_pipelines;
+    HandlePool<SwapchainRecord, SwapchainHandle> m_swapchains;
+
+    FrameSlot m_frames[kFramesInFlight];
+    u32 m_frameIndex = 0;
+    OpenFrame m_openFrame;
+    u64 m_frameSerial = 0;      // number of frames submitted so far
+    u64 m_completedSerial = 0;  // frames up to this serial are known to be finished on the GPU
+    std::pmr::vector<PendingDeletion> m_deletions;
+};
+
+// ---- Command list ----------------------------------------------------------------------------------
+
+class VulkanCommandList final : public CommandList {
+public:
+    VulkanCommandList(VulkanDevice& device, VkCommandBuffer commandBuffer)
+        : m_device(device), m_commandBuffer(commandBuffer), m_undo(device.resource()) {}
+    ~VulkanCommandList() override;
+
+    void begin() override;
+    Result<void> end() override;
+
+    void transition(BufferHandle buffer, ResourceState newState) override;
+    void transition(TextureHandle texture, ResourceState newState) override;
+
+    void copyBuffer(BufferHandle source, BufferHandle destination, usize sizeBytes, usize sourceOffset,
+                    usize destinationOffset) override;
+    void copyBufferToTexture(BufferHandle source, TextureHandle destination) override;
+    void copyTextureToBuffer(TextureHandle source, BufferHandle destination) override;
+
+    void beginRendering(const RenderPassDesc& pass) override;
+    void endRendering() override;
+
+    void setViewport(f32 x, f32 y, f32 width, f32 height, f32 minDepth, f32 maxDepth) override;
+    void setScissor(i32 x, i32 y, u32 width, u32 height) override;
+
+    void bindPipeline(PipelineHandle pipeline) override;
+    void bindVertexBuffer(u32 slot, BufferHandle buffer, usize offsetBytes) override;
+    void bindIndexBuffer(BufferHandle buffer, IndexType indexType, usize offsetBytes) override;
+    void setPushConstants(const void* data, u32 sizeBytes) override;
+
+    void draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) override;
+    void drawIndexed(u32 indexCount, u32 instanceCount, u32 firstIndex, i32 vertexOffset,
+                     u32 firstInstance) override;
+
+    VkCommandBuffer commandBuffer() const { return m_commandBuffer; }
+    bool isRecording() const { return m_recording; }
+    bool isRecordingFinished() const { return m_ended; }
+    u32 errorCount() const { return m_errorCount; }
+
+private:
+    // Logs a recording mistake and counts it; end() will then report failure.
+    void fail(const char* message);
+
+    // Remembers a resource's state before a transition, so a list that ends up discarded because of
+    // errors can restore the states it changed (they track what the GPU has really seen).
+    struct StateUndo {
+        bool isTexture = false;
+        u32 index = 0;
+        u32 generation = 0;
+        ResourceState previous = ResourceState::Undefined;
+    };
+    void rollBackStates();
+
+    VulkanDevice& m_device;
+    VkCommandBuffer m_commandBuffer;
+    bool m_hasPipeline = false;
+    VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
+    u32 m_pushConstantBytes = 0;
+    bool m_recording = false;
+    bool m_ended = false;
+    bool m_inRendering = false;
+    u32 m_errorCount = 0;
+    std::pmr::vector<StateUndo> m_undo;
+};
+
+}  // namespace spes::rhi::vulkan

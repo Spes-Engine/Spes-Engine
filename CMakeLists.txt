@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(SpesEngine
-    VERSION 0.3.0
+    VERSION 0.5.0
     DESCRIPTION "Spes Engine: an open-source, cross-platform game engine"
     LANGUAGES CXX)
 
@@ -23,6 +23,7 @@ set(SPES_SANITIZERS "" CACHE STRING "Comma-separated sanitizers, e.g. address,un
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 include(SpesCompileOptions)
 include(SpesModule)
+include(SpesSlang)
 
 if(SPES_SANITIZERS)
     if(MSVC)
@@ -44,3 +45,4 @@ if(SPES_BUILD_TESTS)
 endif()
 
 add_subdirectory(engine)
+add_subdirectory(samples)

@@ -20,6 +20,12 @@ env:
   # explicitly instead of relying on whatever the runner image happens to include.
   SDL_LINUX_DEPS: libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libegl-dev libgl-dev
 
+  # A software Vulkan driver (lavapipe) and the validation layers, so the RHI tests run for real on
+  # CI machines without a GPU. SPES_REQUIRE_GPU makes a missing device a failure instead of a skip.
+  VULKAN_LINUX_DEPS: mesa-vulkan-drivers libvulkan1 vulkan-validationlayers
+  # A virtual X display so the triangle sample (a real window plus swapchain) runs in its smoke test.
+  XVFB_LINUX_DEPS: xvfb xauth
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -45,7 +51,7 @@ jobs:
       # is clean. Add new top-level source directories here as they appear.
       - name: Check formatting
         run: |
-          find engine tests tools -type f \( -name '*.h' -o -name '*.hpp' -o -name '*.cpp' \) \
+          find engine samples tests tools -type f \( -name '*.h' -o -name '*.hpp' -o -name '*.cpp' \) \
             | xargs --no-run-if-empty clang-format --dry-run -Werror
 
       - name: Check module layering
@@ -87,7 +93,7 @@ jobs:
 
       - name: Install Ninja and SDL dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build ${{ env.SDL_LINUX_DEPS }}
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build ${{ env.SDL_LINUX_DEPS }} ${{ env.VULKAN_LINUX_DEPS }} ${{ env.XVFB_LINUX_DEPS }}
 
       - name: Configure
         run: cmake --preset ${{ matrix.configure_preset || matrix.preset }} -DSPES_WARNINGS_AS_ERRORS=ON
@@ -95,7 +101,10 @@ jobs:
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
 
+      # Windows runners have no Vulkan driver, so the GPU tests skip themselves there.
       - name: Test
+        env:
+          SPES_REQUIRE_GPU: ${{ runner.os == 'Linux' && '1' || '' }}
         run: ctest --preset ${{ matrix.preset }}
 
   sanitizers:
@@ -112,8 +121,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install Ninja and SDL dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build ${{ env.SDL_LINUX_DEPS }}
+      - name: Install Ninja, SDL and Vulkan dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build ${{ env.SDL_LINUX_DEPS }} ${{ env.VULKAN_LINUX_DEPS }} ${{ env.XVFB_LINUX_DEPS }}
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DSPES_WARNINGS_AS_ERRORS=ON
@@ -122,6 +131,8 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
 
       - name: Test
+        env:
+          SPES_REQUIRE_GPU: "1"
         run: ctest --preset ${{ matrix.preset }}
 
   tidy:

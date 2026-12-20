@@ -14,6 +14,21 @@ struct WindowId {
     constexpr bool operator==(const WindowId&) const = default;
 };
 
+// The operating system's own handles for a window, for graphics APIs that create a surface from it.
+// Which fields are used depends on `type`:
+//   Win32:   display = HINSTANCE, window = HWND
+//   X11:     display = Display*,  x11Window = the X11 Window id
+//   Wayland: display = wl_display*, window = wl_surface*
+// `type` is Unknown when the window has no native handle (for example with SDL's dummy video driver).
+enum class NativeWindowType : u8 { Unknown, Win32, X11, Wayland };
+
+struct NativeWindowHandle {
+    NativeWindowType type = NativeWindowType::Unknown;
+    void* display = nullptr;
+    void* window = nullptr;
+    u64 x11Window = 0;
+};
+
 struct WindowConfig {
     const char* title = "Spes Engine";
     i32 width = 1280;
@@ -42,8 +57,15 @@ public:
     explicit operator bool() const { return isValid(); }
 
     WindowId id() const;
+    // Size in window (logical) units, as the OS reports it.
     i32 width() const;
     i32 height() const;
+    // Size of the drawable area in pixels. Differs from width()/height() on high-DPI displays; use this
+    // for swapchains and render targets.
+    i32 pixelWidth() const;
+    i32 pixelHeight() const;
+    // The handles a graphics API needs to present into this window. Valid while the window exists.
+    NativeWindowHandle nativeHandle() const;
     const char* title() const;
 
     // Returns false (and does nothing) for invalid sizes or an invalid window.
