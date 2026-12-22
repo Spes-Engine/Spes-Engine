@@ -151,8 +151,8 @@ cmake/
 - [x] RHI interface and Vulkan backend: device, buffers, textures, shaders, pipelines, command lists (headless)
 - [x] Swapchain and presentation: native window handles, frames in flight, resizing, deferred destruction, triangle sample
 - [x] Slang integration: shaders compiled to SPIR-V at build time
-- [ ] Shader reflection and hot reload
-- [ ] Render graph v1
+- [ ] Shader reflection and hot reload (`engine/shader` has compile, cache, minimal reflection and a hot-reload building block, see `docs/shaders.md`; not wired into the renderer yet)
+- [x] Render graph v1: imported and transient resources, culling, automatic transitions, transient texture pool (see `docs/render-graph.md`)
 - [ ] Triangle → textured mesh → camera
 
 **Phase C: Content**
@@ -230,7 +230,7 @@ On Windows, use the `windows-msvc` configure preset with the `windows-msvc-debug
 
 Useful options: `-DSPES_WARNINGS_AS_ERRORS=ON` (used in CI), `-DSPES_FORCE_ASSERTS=ON` (keep assertions in Release), `-DSPES_BUILD_TESTS=OFF`.
 
-The first configure downloads two things (both hash-verified): SDL3 and the Slang shader compiler (about 85 MB). Slang is skipped if you pass `-DSPES_SLANGC=/path/to/slangc` or `-DSPES_FETCH_SLANG=OFF`.
+The first configure downloads two things (both hash-verified): SDL3 and the Slang shader compiler (about 85 MB). Slang is not downloaded if you pass `-DSPES_SLANGC=/path/to/slangc` (or set the `SPES_SLANGC` environment variable); `-DSPES_FETCH_SLANG=OFF` looks for `slangc` on `PATH` instead. Details in `third_party/README.md`.
 
 Samples live in `samples/` and are built by default (`-DSPES_BUILD_SAMPLES=OFF` to skip). Run the triangle with `build/<preset>/samples/triangle/spes_sample_triangle`. Its smoke test opens a real window, so on a Linux machine without a display it uses `xvfb-run` (`sudo apt install xvfb xauth`).
 

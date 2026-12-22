@@ -8,9 +8,8 @@ spes_add_module_tests(shader
     SOURCES
         tests/test_shader_compiler.cpp)
 
-# Make the slangc path available to tests at compile time when provided.
-# Tests also respect the SPES_SLANGC environment variable at runtime.
-set(SPES_SLANGC "" CACHE FILEPATH "Path to slangc (optional). If empty, tests use SPES_SLANGC env or skip real Slang compile cases.")
-if(SPES_SLANGC AND NOT "${SPES_SLANGC}" STREQUAL "")
-    target_compile_definitions(spes_shader_tests PRIVATE SPES_TEST_SLANGC="${SPES_SLANGC}")
+# Tests that run a real slangc use the compiler found by cmake/SpesSlang.cmake (or the SPES_SLANGC
+# environment variable at runtime). Without one those cases skip themselves.
+if(TARGET spes_shader_tests AND SPES_SLANGC_EXECUTABLE)
+    target_compile_definitions(spes_shader_tests PRIVATE "SPES_TEST_SLANGC=\"${SPES_SLANGC_EXECUTABLE}\"")
 endif()

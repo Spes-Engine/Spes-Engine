@@ -229,6 +229,15 @@ ProcessResult runProcess(const std::vector<std::string>& args) {
         return result;
     }
 
+    // Build argv before forking: between fork() and exec() a child of a multithreaded process may only
+    // call async-signal-safe functions, which excludes allocating memory.
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (const auto& a : args) {
+        argv.push_back(const_cast<char*>(a.c_str()));
+    }
+    argv.push_back(nullptr);
+
     pid_t pid = fork();
     if (pid < 0) {
         close(pipeFd[0]);
@@ -243,17 +252,12 @@ ProcessResult runProcess(const std::vector<std::string>& args) {
         dup2(pipeFd[1], STDERR_FILENO);
         close(pipeFd[0]);
         close(pipeFd[1]);
-
-        std::vector<char*> argv;
-        argv.reserve(args.size() + 1);
-        for (const auto& a : args) {
-            argv.push_back(const_cast<char*>(a.c_str()));
-        }
-        argv.push_back(nullptr);
         execvp(argv[0], argv.data());
-        // exec failed
-        const char* msg = "execvp failed\n";
-        (void)write(STDERR_FILENO, msg, 14);
+        // exec failed; the parent sees exit code 127 and this message in the captured output.
+        static const char kMessage[] = "execvp failed\n";
+        if (write(STDERR_FILENO, kMessage, sizeof(kMessage) - 1) < 0) {
+            _exit(127);
+        }
         _exit(127);
     }
 

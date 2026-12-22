@@ -15,6 +15,7 @@
 
 using namespace spes;
 using namespace spes::rhi;
+using namespace spes::rhi_vulkan;
 
 namespace {
 

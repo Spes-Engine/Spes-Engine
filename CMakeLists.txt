@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(SpesEngine
-    VERSION 0.5.0
+    VERSION 0.6.0
     DESCRIPTION "Spes Engine: an open-source, cross-platform game engine"
     LANGUAGES CXX)
 
@@ -16,9 +16,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 option(SPES_BUILD_TESTS "Build unit tests" ON)
+option(SPES_BUILD_TOOLS "Build command-line tools" ON)
 option(SPES_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(SPES_FORCE_ASSERTS "Keep SPES_ASSERT enabled in non-Debug builds" OFF)
 set(SPES_SANITIZERS "" CACHE STRING "Comma-separated sanitizers, e.g. address,undefined or thread")
+
+# ThreadSanitizer suppressions for third-party GPU libraries (used by the GPU tests; see the file).
+set(SPES_TSAN_SUPPRESSIONS "${CMAKE_SOURCE_DIR}/tests/tsan.supp")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 include(SpesCompileOptions)
@@ -46,3 +50,11 @@ endif()
 
 add_subdirectory(engine)
 add_subdirectory(samples)
+
+if(SPES_BUILD_TOOLS)
+    add_subdirectory(tools)
+endif()
+
+if(SPES_BUILD_TESTS)
+    add_subdirectory(tests/gpu)
+endif()

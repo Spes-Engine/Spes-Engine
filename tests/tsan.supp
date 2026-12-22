@@ -1,0 +1,18 @@
+# ThreadSanitizer suppressions for third-party GPU libraries.
+#
+# The Vulkan validation layer and the software GPU driver (Mesa lavapipe) are not built with TSan, so
+# their internal threads and locks can trigger data-race reports (for example while a swapchain is
+# recreated). They are not Spes code. Used only by the tests that create a Vulkan device (see
+# TSAN_OPTIONS in their CMakeLists.txt); every other test keeps full TSan coverage.
+#
+# Only race and lock-order reports whose stack passes through these libraries are suppressed.
+# (called_from_lib would hide the libraries' lock operations altogether and cause bogus lock-order
+# reports in unrelated code.)
+race:libVkLayer_khronos_validation.so
+race:libvulkan_lvp.so
+race:libvulkan_radeon.so
+race:libvulkan_intel.so
+deadlock:libVkLayer_khronos_validation.so
+deadlock:libvulkan_lvp.so
+deadlock:libvulkan_radeon.so
+deadlock:libvulkan_intel.so

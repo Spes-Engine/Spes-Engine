@@ -1,0 +1,26 @@
+# GPU integration tests: they need a Vulkan device and combine several engine modules, so they live
+# here instead of in a module's own tests/ directory (see CONTRIBUTING.md for module layering). They
+# skip themselves without a device unless SPES_REQUIRE_GPU=1.
+set(SPES_GPU_TEST_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+
+add_executable(spes_gpu_tests
+    test_render_graph_gpu.cpp)
+target_link_libraries(spes_gpu_tests PRIVATE spes::render spes::rhi_vulkan spes_test_support)
+spes_apply_test_options(spes_gpu_tests)
+set_target_properties(spes_gpu_tests PROPERTIES FOLDER "tests")
+
+if(SPES_SLANGC_EXECUTABLE)
+    spes_compile_slang(spes_gpu_test_shaders
+        SOURCES shaders/triangle.slang
+        OUTPUT_DIR "${SPES_GPU_TEST_SHADER_DIR}")
+    add_dependencies(spes_gpu_tests spes_gpu_test_shaders)
+    target_compile_definitions(spes_gpu_tests PRIVATE
+        SPES_HAVE_TEST_SHADERS=1
+        "SPES_GPU_TEST_SHADER_DIR=\"${SPES_GPU_TEST_SHADER_DIR}\"")
+else()
+    target_compile_definitions(spes_gpu_tests PRIVATE SPES_HAVE_TEST_SHADERS=0)
+endif()
+
+add_test(NAME spes_gpu COMMAND spes_gpu_tests)
+# Leaks reported from the software GPU driver's threads are not ours (see engine/rhi_vulkan).
+set_tests_properties(spes_gpu PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;TSAN_OPTIONS=suppressions=${SPES_TSAN_SUPPRESSIONS}")

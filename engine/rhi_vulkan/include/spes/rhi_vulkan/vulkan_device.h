@@ -8,7 +8,9 @@
 namespace spes::rhi_vulkan {
 
 struct VulkanDeviceDesc {
-    const char* appName = "Spes";
+    const char* applicationName = "Spes";
+    // Prefer a discrete GPU over an integrated one when both are available.
+    bool preferDiscreteGpu = true;
     // Enable Vulkan validation layers when available. Ignored in builds that don't ship
     // validation support; creation still succeeds without them.
     bool enableValidation = false;

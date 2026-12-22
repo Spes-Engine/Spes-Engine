@@ -1042,13 +1042,17 @@ void VulkanDevice::waitIdle() {
 
 }  // namespace vulkan
 
-Result<std::unique_ptr<Device>> createVulkanDevice(const VulkanDeviceDesc& desc) {
-    Result<std::unique_ptr<vulkan::VulkanDevice>> created = vulkan::VulkanDevice::create(desc);
+}  // namespace spes::rhi
+
+namespace spes::rhi_vulkan {
+
+Result<std::unique_ptr<rhi::Device>> createVulkanDevice(const VulkanDeviceDesc& desc) {
+    Result<std::unique_ptr<rhi::vulkan::VulkanDevice>> created = rhi::vulkan::VulkanDevice::create(desc);
     if (!created) {
         return created.error();
     }
-    std::unique_ptr<Device> device = std::move(created.value());
+    std::unique_ptr<rhi::Device> device = std::move(created.value());
     return device;
 }
 
-}  // namespace spes::rhi
+}  // namespace spes::rhi_vulkan

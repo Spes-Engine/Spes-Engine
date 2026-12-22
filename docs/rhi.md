@@ -21,7 +21,7 @@ The goal is a small interface: a new backend should take months, not years.
 Instead of exposing API-specific barriers, resources have a `ResourceState` (`CopyDest`, `ShaderRead`,
 `RenderTarget`, `DepthWrite`, ...). Call `commandList.transition(resource, newState)` and the backend emits
 the right barrier. The previous state is tracked automatically, so **command lists must be submitted in the
-order they were recorded**. The render graph (Milestone 1, Phase B) will emit these transitions for you.
+order they were recorded**. Rendering code should not call `transition()` itself: the render graph (`docs/render-graph.md`) emits these transitions from what each pass declares it reads and writes.
 
 ## Presenting to a window: the frame loop
 

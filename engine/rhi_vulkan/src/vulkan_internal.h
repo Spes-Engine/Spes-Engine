@@ -17,6 +17,10 @@
 
 namespace spes::rhi::vulkan {
 
+// The public factory lives in spes::rhi_vulkan; keep the descriptor name available inside the
+// backend implementation namespace.
+using rhi_vulkan::VulkanDeviceDesc;
+
 inline constexpr const char* kLogCategory = "rhi.vulkan";
 
 class VulkanCommandList;

@@ -2,55 +2,109 @@
 
 namespace spes::rhi {
 
-usize formatBlockSize(Format format) {
+usize formatSizeBytes(Format format) {
     switch (format) {
+    case Format::R8Unorm:
+        return 1;
+    case Format::RG8Unorm:
+    case Format::R16Float:
+        return 2;
+    case Format::RGBA8Unorm:
+    case Format::RGBA8Srgb:
+    case Format::BGRA8Unorm:
+    case Format::BGRA8Srgb:
+    case Format::RG16Float:
+    case Format::R32Float:
+    case Format::D32Float:
+    case Format::R32Uint:
+        return 4;
+    case Format::RGBA16Float:
+    case Format::RG32Float:
+        return 8;
+    case Format::RGB32Float:
+        return 12;
+    case Format::RGBA32Float:
+        return 16;
     case Format::Undefined:
         return 0;
-    case Format::R8_UNorm:
-        return 1;
-    case Format::R16_Sfloat:
-    case Format::D16_UNorm:
-        return 2;
-    case Format::R8G8B8A8_UNorm:
-    case Format::R8G8B8A8_Srgb:
-    case Format::B8G8R8A8_UNorm:
-    case Format::B8G8R8A8_Srgb:
-    case Format::R32_Sfloat:
-    case Format::R32G32_Sfloat:
-    case Format::D24_UNorm_S8_UInt:
-    case Format::D32_Sfloat:
-        return 4;
-    case Format::R16G16B16A16_Sfloat:
-        return 8;
-    case Format::R32G32B32A32_Sfloat:
-        return 16;
-    case Format::Count:
-        break;
     }
     return 0;
 }
 
-bool formatIsDepthStencil(Format format) {
+bool isDepthFormat(Format format) {
+    return format == Format::D32Float;
+}
+
+bool isSrgbFormat(Format format) {
+    return format == Format::RGBA8Srgb || format == Format::BGRA8Srgb;
+}
+
+const char* formatName(Format format) {
     switch (format) {
-    case Format::D16_UNorm:
-    case Format::D24_UNorm_S8_UInt:
-    case Format::D32_Sfloat:
-        return true;
     case Format::Undefined:
-    case Format::R8G8B8A8_UNorm:
-    case Format::R8G8B8A8_Srgb:
-    case Format::B8G8R8A8_UNorm:
-    case Format::B8G8R8A8_Srgb:
-    case Format::R16G16B16A16_Sfloat:
-    case Format::R32G32B32A32_Sfloat:
-    case Format::R8_UNorm:
-    case Format::R16_Sfloat:
-    case Format::R32_Sfloat:
-    case Format::R32G32_Sfloat:
-    case Format::Count:
-        return false;
+        return "Undefined";
+    case Format::R8Unorm:
+        return "R8Unorm";
+    case Format::RG8Unorm:
+        return "RG8Unorm";
+    case Format::RGBA8Unorm:
+        return "RGBA8Unorm";
+    case Format::RGBA8Srgb:
+        return "RGBA8Srgb";
+    case Format::BGRA8Unorm:
+        return "BGRA8Unorm";
+    case Format::BGRA8Srgb:
+        return "BGRA8Srgb";
+    case Format::R16Float:
+        return "R16Float";
+    case Format::RG16Float:
+        return "RG16Float";
+    case Format::RGBA16Float:
+        return "RGBA16Float";
+    case Format::R32Float:
+        return "R32Float";
+    case Format::RG32Float:
+        return "RG32Float";
+    case Format::RGB32Float:
+        return "RGB32Float";
+    case Format::RGBA32Float:
+        return "RGBA32Float";
+    case Format::R32Uint:
+        return "R32Uint";
+    case Format::D32Float:
+        return "D32Float";
     }
-    return false;
+    return "Unknown";
+}
+
+const char* resourceStateName(ResourceState state) {
+    switch (state) {
+    case ResourceState::Undefined:
+        return "Undefined";
+    case ResourceState::CopySource:
+        return "CopySource";
+    case ResourceState::CopyDest:
+        return "CopyDest";
+    case ResourceState::VertexBuffer:
+        return "VertexBuffer";
+    case ResourceState::IndexBuffer:
+        return "IndexBuffer";
+    case ResourceState::ConstantBuffer:
+        return "ConstantBuffer";
+    case ResourceState::ShaderRead:
+        return "ShaderRead";
+    case ResourceState::ShaderWrite:
+        return "ShaderWrite";
+    case ResourceState::RenderTarget:
+        return "RenderTarget";
+    case ResourceState::DepthWrite:
+        return "DepthWrite";
+    case ResourceState::DepthRead:
+        return "DepthRead";
+    case ResourceState::Present:
+        return "Present";
+    }
+    return "Unknown";
 }
 
 }  // namespace spes::rhi

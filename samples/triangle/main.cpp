@@ -1,10 +1,11 @@
 // Draws a colored triangle in a window: the end-to-end test of platform window, RHI device, swapchain, and
 // the frame loop.
 //
-//   spes_sample_triangle [--frames=N] [--validation]
+//   spes_sample_triangle [--frames=N] [--validation] [--dump-graph]
 //
 //   --frames=N     render N frames, resizing the window halfway, then exit (used by the smoke test)
 //   --validation   enable the Vulkan validation layer; validation errors make the exit code non-zero
+//   --dump-graph   print the render graph's debug description for the first frame
 //
 // Exit codes: 0 success, 1 failure, 77 skipped (no window system or no Vulkan device; set
 // SPES_REQUIRE_GPU=1 to make that a failure).
@@ -23,6 +24,7 @@
 #include "spes/platform/input.h"
 #include "spes/platform/platform.h"
 #include "spes/platform/window.h"
+#include "spes/render/render_graph.h"
 #include "spes/rhi_vulkan/vulkan_device.h"
 
 using namespace spes;
@@ -88,13 +90,16 @@ bool loadSpirv(const std::string& path, std::vector<u32>& code) {
 int main(int argc, char** argv) {
     u32 maxFrames = 0;  // 0 = run until the window is closed
     bool validation = false;
+    bool dumpGraph = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--frames=", 9) == 0) {
             maxFrames = static_cast<u32>(std::strtoul(argv[i] + 9, nullptr, 10));
         } else if (std::strcmp(argv[i], "--validation") == 0) {
             validation = true;
+        } else if (std::strcmp(argv[i], "--dump-graph") == 0) {
+            dumpGraph = true;
         } else {
-            std::fprintf(stderr, "usage: %s [--frames=N] [--validation]\n", argv[0]);
+            std::fprintf(stderr, "usage: %s [--frames=N] [--validation] [--dump-graph]\n", argv[0]);
             return 1;
         }
     }
@@ -120,16 +125,18 @@ int main(int argc, char** argv) {
         }
         Window window = std::move(windowResult.value());
 
-        rhi::VulkanDeviceDesc deviceDesc;
+        rhi_vulkan::VulkanDeviceDesc deviceDesc;
         deviceDesc.applicationName = "Spes triangle sample";
         deviceDesc.enableValidation = validation;
-        Result<std::unique_ptr<rhi::Device>> deviceResult = rhi::createVulkanDevice(deviceDesc);
+        Result<std::unique_ptr<rhi::Device>> deviceResult = rhi_vulkan::createVulkanDevice(deviceDesc);
         if (!deviceResult) {
             SPES_LOG_ERROR("sample", "cannot create a Vulkan device: %s", deviceResult.error().message);
             shutdownPlatform();
             return unavailableExit;
         }
         rhi::Device& device = *deviceResult.value();
+
+        render::RenderGraph graph(device);
 
         rhi::SwapchainDesc swapchainDesc;
         swapchainDesc.window = toRhiWindow(window.nativeHandle());
@@ -235,21 +242,39 @@ int main(int argc, char** argv) {
                 break;
             }
 
+            // The render graph owns the barriers: the pass only declares that it writes the backbuffer.
+            const f32 t = static_cast<f32>(frame) / 60.0f;
+            graph.beginFrame();
+            const render::GraphTexture target =
+                graph.importTexture("backbuffer", backbuffer.value(), rhi::ResourceState::RenderTarget);
+            graph.addPass(
+                "triangle", [&](render::PassBuilder& builder) { builder.write(target); },
+                [&](render::PassContext& context) {
+                    rhi::RenderPassDesc pass;
+                    pass.colorAttachmentCount = 1;
+                    pass.colorAttachments[0].texture = context.texture(target);
+                    pass.colorAttachments[0].clearValue[0] = 0.02f;
+                    pass.colorAttachments[0].clearValue[1] = 0.03f + 0.02f * std::sin(t);
+                    pass.colorAttachments[0].clearValue[2] = 0.08f;
+                    context.commands.beginRendering(pass);
+                    context.commands.bindPipeline(pipeline);
+                    context.commands.draw(3, 1, 0, 0);
+                    context.commands.endRendering();
+                });
+            if (const Result<void> compiled = graph.compile(); !compiled) {
+                SPES_LOG_ERROR("sample", "render graph: %s", compiled.error().message);
+                exitCode = 1;
+                break;
+            }
+            if (dumpGraph && frame == 0) {
+                std::fputs(graph.dump().c_str(), stdout);
+            }
+
             rhi::CommandList& commands = *commandLists[device.frameSlot()];
             commands.begin();
-            commands.transition(backbuffer.value(), rhi::ResourceState::RenderTarget);
-
-            const f32 t = static_cast<f32>(frame) / 60.0f;
-            rhi::RenderPassDesc pass;
-            pass.colorAttachmentCount = 1;
-            pass.colorAttachments[0].texture = backbuffer.value();
-            pass.colorAttachments[0].clearValue[0] = 0.02f;
-            pass.colorAttachments[0].clearValue[1] = 0.03f + 0.02f * std::sin(t);
-            pass.colorAttachments[0].clearValue[2] = 0.08f;
-            commands.beginRendering(pass);
-            commands.bindPipeline(pipeline);
-            commands.draw(3, 1, 0, 0);
-            commands.endRendering();
+            if (const Result<void> recorded = graph.execute(commands); !recorded) {
+                SPES_LOG_ERROR("sample", "render graph execute: %s", recorded.error().message);
+            }
 
             if (const Result<void> presented = device.endFrame(swapchain, commands); !presented) {
                 if (presented.error().code == ErrorCode::OutOfDate) {

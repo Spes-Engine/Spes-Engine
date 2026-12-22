@@ -96,7 +96,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build ${{ env.SDL_LINUX_DEPS }} ${{ env.VULKAN_LINUX_DEPS }} ${{ env.XVFB_LINUX_DEPS }}
 
       - name: Configure
-        run: cmake --preset ${{ matrix.configure_preset || matrix.preset }} -DSPES_WARNINGS_AS_ERRORS=ON
+        run: cmake --preset ${{ matrix.configure_preset || matrix.preset }} -DSPES_WARNINGS_AS_ERRORS=ON -DSPES_REQUIRE_SLANG=ON
 
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
@@ -125,7 +125,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build ${{ env.SDL_LINUX_DEPS }} ${{ env.VULKAN_LINUX_DEPS }} ${{ env.XVFB_LINUX_DEPS }}
 
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }} -DSPES_WARNINGS_AS_ERRORS=ON
+        run: cmake --preset ${{ matrix.preset }} -DSPES_WARNINGS_AS_ERRORS=ON -DSPES_REQUIRE_SLANG=ON
 
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
@@ -145,7 +145,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build clang clang-tidy ${{ env.SDL_LINUX_DEPS }}
 
       - name: Configure
-        run: cmake --preset linux-clang-debug
+        run: cmake --preset linux-clang-debug -DSPES_REQUIRE_SLANG=ON
 
       - name: Run clang-tidy
         run: |
