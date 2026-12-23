@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "vulkan_internal.h"
 
 namespace spes::rhi::vulkan {
@@ -321,6 +323,101 @@ void VulkanCommandList::copyTextureToBuffer(TextureHandle source, BufferHandle d
                            &region);
 }
 
+void VulkanCommandList::generateMips(TextureHandle texture) {
+    if (!m_recording || m_inRendering) {
+        fail("generateMips() must be called while recording, outside a render pass");
+        return;
+    }
+    TextureRecord* record = m_device.findTexture(texture);
+    if (record == nullptr) {
+        fail("generateMips(): invalid or destroyed texture handle");
+        return;
+    }
+    if (record->mipLevels <= 1) {
+        fail("generateMips(): the texture has only one mip level");
+        return;
+    }
+    if (record->state != ResourceState::CopySource && record->state != ResourceState::CopyDest) {
+        fail("generateMips(): the texture must be in CopySource or CopyDest");
+        return;
+    }
+    if (!textureUsageAllows(record->usage, ResourceState::CopySource) ||
+        !textureUsageAllows(record->usage, ResourceState::CopyDest)) {
+        fail("generateMips(): the texture needs both CopySource and CopyDest usage");
+        return;
+    }
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(m_device.physicalDevice(), toVkFormat(record->format), &properties);
+    constexpr VkFormatFeatureFlags kBlitFeatures = VK_FORMAT_FEATURE_BLIT_SRC_BIT |
+                                                   VK_FORMAT_FEATURE_BLIT_DST_BIT |
+                                                   VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    if ((properties.optimalTilingFeatures & kBlitFeatures) != kBlitFeatures) {
+        fail("generateMips(): the texture format cannot be linearly blitted");
+        return;
+    }
+
+    const StateInfo before = stateInfo(record->state);
+    VkDependencyInfo dependency = makeInfo<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
+    VkImageMemoryBarrier2 barrier = makeInfo<VkImageMemoryBarrier2>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
+    barrier.srcStageMask = before.stages;
+    barrier.srcAccessMask = before.access;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+    barrier.oldLayout = before.layout;
+    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barrier.image = record->image;
+    barrier.subresourceRange = {record->aspect, 0, 1, 0, 1};
+    dependency.imageMemoryBarrierCount = 1;
+    dependency.pImageMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(m_commandBuffer, &dependency);
+
+    const auto mipExtent = [](u32 size, u32 level) -> i32 {
+        return static_cast<i32>(std::max(1u, size >> level));
+    };
+    for (u32 level = 1; level < record->mipLevels; ++level) {
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+        barrier.srcAccessMask = VK_ACCESS_2_NONE;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.subresourceRange = {record->aspect, level, 1, 0, 1};
+        vkCmdPipelineBarrier2(m_commandBuffer, &dependency);
+
+        VkImageBlit blit{};
+        blit.srcSubresource = {record->aspect, level - 1, 0, 1};
+        blit.srcOffsets[0] = {0, 0, 0};
+        blit.srcOffsets[1] = {mipExtent(record->width, level - 1), mipExtent(record->height, level - 1), 1};
+        blit.dstSubresource = {record->aspect, level, 0, 1};
+        blit.dstOffsets[0] = {0, 0, 0};
+        blit.dstOffsets[1] = {mipExtent(record->width, level), mipExtent(record->height, level), 1};
+        vkCmdBlitImage(m_commandBuffer, record->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, record->image,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+
+        // The mip we just wrote becomes the source for the next level.
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        vkCmdPipelineBarrier2(m_commandBuffer, &dependency);
+    }
+
+    const StateInfo after = stateInfo(ResourceState::ShaderRead);
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+    barrier.dstStageMask = after.stages;
+    barrier.dstAccessMask = after.access;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barrier.newLayout = after.layout;
+    barrier.subresourceRange = {record->aspect, 0, record->mipLevels, 0, 1};
+    vkCmdPipelineBarrier2(m_commandBuffer, &dependency);
+
+    m_undo.push_back({true, texture.index, texture.generation, record->state});
+    record->state = ResourceState::ShaderRead;
+}
+
 // ---- Rendering -------------------------------------------------------------------------------------
 
 void VulkanCommandList::beginRendering(const RenderPassDesc& pass) {
@@ -439,6 +536,9 @@ void VulkanCommandList::bindPipeline(PipelineHandle pipeline) {
         return;
     }
     vkCmdBindPipeline(m_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, record->pipeline);
+    const VkDescriptorSet bindlessSet = m_device.bindlessSet();
+    vkCmdBindDescriptorSets(m_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, record->layout, 0, 1,
+                            &bindlessSet, 0, nullptr);
     m_hasPipeline = true;
     m_pipelineLayout = record->layout;
     m_pushConstantBytes = record->pushConstantBytes;

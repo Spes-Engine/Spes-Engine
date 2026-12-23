@@ -1,6 +1,11 @@
 spes_add_module(render
     SOURCES
+        src/camera.cpp
+        src/checkerboard.cpp
+        src/mesh.cpp
         src/render_graph.cpp
+        src/upload.cpp
+        src/vertex.cpp
     DEPENDS
         spes::core
         spes::math
@@ -9,4 +14,6 @@ spes_add_module(render
 spes_add_module_tests(render
     SOURCES
         tests/test_arena_function.cpp
+        tests/test_camera.cpp
+        tests/test_mesh.cpp
         tests/test_render_graph.cpp)

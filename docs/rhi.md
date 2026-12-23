@@ -54,10 +54,38 @@ Result<void> presented = device.endFrame(swapchain, commands);   // do not call 
 - **Destroying resources** is safe at any time. If frames are in flight the backend keeps the native
   object alive until they finish (the handle itself becomes invalid immediately).
 
+## Samplers, textures and bindless shading
+
+Textures created with `TextureUsage::Sampled` and all samplers (`createSampler` / `destroySampler`, described
+by `SamplerDesc`: min/mag filters, U/V address modes, max anisotropy) occupy slots in **one global bindless
+descriptor set** shared by every graphics pipeline:
+
+| Set | Binding | Array | `Device::bindlessIndex()` |
+|---|---|---|---|
+| 0 | 0 | `Texture2D g_textures[]` | `bindlessIndex(TextureHandle)` |
+| 0 | 1 | `SamplerState g_samplers[]` | `bindlessIndex(SamplerHandle)` |
+
+Pass those indices in push constants and index with `NonUniformResourceIndex` in Slang (see
+`samples/cube/shaders/mesh.slang`). `kInvalidBindlessIndex` signals an invalid handle or full array. Slots
+are recycled only after all in-flight frames that could read them have finished. Sampled textures must be in
+`ResourceState::ShaderRead` when drawn (the render graph's `read()` default).
+
+## Mipmaps
+
+`TextureDesc::mipLevels` defaults to 1; `fullMipLevels(width, height)` returns the full chain length.
+`CommandList::generateMips(texture)` blits mip 0 down the chain with linear filtering and leaves the whole
+texture in `ResourceState::ShaderRead`. Call it outside a render pass on a texture created with both `CopySource` and `CopyDest` usage
+and currently in `CopySource` or `CopyDest`; it records an undo entry so a discarded command list
+rolls the state back. Formats without
+linear blit support fail with a recording error. `render::uploadTexture()` does the upload plus mip generation
+in one blocking, load-time call.
+
 ## Memory
 
 `MemoryType::GpuOnly` is fastest for the GPU. `Upload` is CPU-writable and persistently mapped (call
 `flushBuffer` after writing); `Readback` is CPU-readable (call `invalidateBuffer` before reading).
+`render::uploadBuffer()` / `render::uploadTexture()` / `render::uploadMesh()` stage CPU data through an
+`Upload` buffer and call the blocking `Device::submit()` — load-time only, not for per-frame uploads.
 
 ## Rendering conventions
 
@@ -76,8 +104,12 @@ once and selected by name in `GraphicsPipelineDesc`.
 
 ## Vulkan backend (`engine/rhi_vulkan`)
 
-- Requires **Vulkan 1.3** with dynamic rendering, synchronization2, and `shaderDrawParameters`. Vulkan is
-  loaded at runtime through volk, so building needs no Vulkan SDK.
+- Requires **Vulkan 1.3** with dynamic rendering, synchronization2, `shaderDrawParameters`,
+  `samplerAnisotropy`, and the Vulkan 1.2 descriptor-indexing features (`runtimeDescriptorArray`,
+  `descriptorBindingPartiallyBound`, `descriptorBindingUpdateUnusedWhilePending`,
+  `descriptorBindingSampledImageUpdateAfterBind`,
+  `shaderSampledImageArrayNonUniformIndexing`) for bindless textures. Vulkan is loaded at runtime through
+  volk, so building needs no Vulkan SDK.
 - Memory comes from the Vulkan Memory Allocator (VMA).
 - The best GPU is chosen automatically (discrete over integrated; software renderers last but allowed).
 - `VulkanDeviceDesc::enableValidation` turns on the Khronos validation layer if installed. Validation errors

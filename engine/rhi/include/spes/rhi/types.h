@@ -57,9 +57,14 @@ template <typename Tag> struct Handle {
 
 using BufferHandle = Handle<struct BufferTag>;
 using TextureHandle = Handle<struct TextureTag>;
+using SamplerHandle = Handle<struct SamplerTag>;
 using ShaderHandle = Handle<struct ShaderTag>;
 using PipelineHandle = Handle<struct PipelineTag>;
 using SwapchainHandle = Handle<struct SwapchainTag>;
+
+// Sentinel returned by Device::bindlessIndex() for an invalid handle or a resource that is not in the
+// bindless arrays (for example a texture created without TextureUsage::Sampled).
+inline constexpr u32 kInvalidBindlessIndex = 0xFFFFFFFFu;
 
 // ---- Formats ---------------------------------------------------------------------------------------
 
@@ -128,8 +133,24 @@ struct BufferDesc {
 struct TextureDesc {
     u32 width = 1;
     u32 height = 1;
+    u32 mipLevels = 1;  // 1 = no mipmaps; fullMipLevels(width, height) generates a full chain
     Format format = Format::Undefined;
     TextureUsage usage = TextureUsage::None;
+    const char* debugName = nullptr;
+};
+
+// Number of mip levels down to a 1x1 image. Returns 0 for zero dimensions.
+u32 fullMipLevels(u32 width, u32 height);
+
+enum class Filter : u8 { Nearest, Linear };
+enum class AddressMode : u8 { Repeat, MirroredRepeat, ClampToEdge };
+
+struct SamplerDesc {
+    Filter minFilter = Filter::Linear;
+    Filter magFilter = Filter::Linear;
+    AddressMode addressU = AddressMode::Repeat;
+    AddressMode addressV = AddressMode::Repeat;
+    f32 maxAnisotropy = 1.0f;
     const char* debugName = nullptr;
 };
 

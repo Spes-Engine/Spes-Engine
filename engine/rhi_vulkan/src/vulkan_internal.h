@@ -51,11 +51,18 @@ struct TextureRecord {
     VmaAllocation allocation = nullptr;
     u32 width = 0;
     u32 height = 0;
+    u32 mipLevels = 1;
+    u32 bindlessIndex = kInvalidBindlessIndex;
     Format format = Format::Undefined;
     TextureUsage usage = TextureUsage::None;
     VkImageAspectFlags aspect = 0;
     ResourceState state = ResourceState::Undefined;
     bool owned = true;  // false for swapchain images, which the swapchain owns
+};
+
+struct SamplerRecord {
+    VkSampler sampler = VK_NULL_HANDLE;
+    u32 bindlessIndex = kInvalidBindlessIndex;
 };
 
 struct ShaderRecord {
@@ -70,6 +77,8 @@ struct PipelineRecord {
 
 inline constexpr u32 kFramesInFlight = 2;
 inline constexpr u32 kMaxSwapchainImages = 8;
+inline constexpr u32 kBindlessTextureCount = 2048;
+inline constexpr u32 kBindlessSamplerCount = 64;
 
 struct SwapchainRecord {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
@@ -108,6 +117,7 @@ struct PendingDeletion {
     VkImageView view = VK_NULL_HANDLE;
     VmaAllocation imageAllocation = nullptr;
     VkShaderModule shader = VK_NULL_HANDLE;
+    VkSampler sampler = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
 };
@@ -142,6 +152,11 @@ public:
     Result<TextureHandle> createTexture(const TextureDesc& desc) override;
     void destroyTexture(TextureHandle texture) override;
 
+    Result<SamplerHandle> createSampler(const SamplerDesc& desc) override;
+    void destroySampler(SamplerHandle sampler) override;
+    u32 bindlessIndex(TextureHandle texture) const override;
+    u32 bindlessIndex(SamplerHandle sampler) const override;
+
     Result<ShaderHandle> createShader(const ShaderDesc& desc) override;
     void destroyShader(ShaderHandle shader) override;
 
@@ -165,7 +180,10 @@ public:
 
     // Used by VulkanCommandList.
     VkDevice device() const { return m_device; }
+    VkPhysicalDevice physicalDevice() const { return m_physicalDevice; }
     VkCommandPool commandPool() const { return m_commandPool; }
+    VkDescriptorSetLayout bindlessLayout() const { return m_bindlessLayout; }
+    VkDescriptorSet bindlessSet() const { return m_bindlessSet; }
     BufferRecord* findBuffer(BufferHandle handle) { return m_buffers.get(handle); }
     TextureRecord* findTexture(TextureHandle handle) { return m_textures.get(handle); }
     PipelineRecord* findPipeline(PipelineHandle handle) { return m_pipelines.get(handle); }
@@ -174,6 +192,10 @@ public:
 private:
     VulkanDevice();
     Result<void> initialize(const VulkanDeviceDesc& desc);
+    Result<void> initializeBindless();
+    u32 acquireBindlessSlot(std::pmr::vector<u32>& freeSlots, u32& highWater, u32 capacity);
+    void releaseBindlessSlot(std::pmr::vector<u32>& freeSlots, std::pmr::vector<std::pair<u32, u64>>& pending,
+                             u32 slot);
     void setDebugName(VkObjectType type, u64 handle, const char* name);
     void destroyBufferRecord(BufferRecord& record);
     void destroyTextureRecord(TextureRecord& record);
@@ -201,6 +223,9 @@ private:
     VmaAllocator m_allocator = nullptr;
     VkCommandPool m_commandPool = VK_NULL_HANDLE;
     VkFence m_submitFence = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_bindlessLayout = VK_NULL_HANDLE;
+    VkDescriptorPool m_bindlessPool = VK_NULL_HANDLE;
+    VkDescriptorSet m_bindlessSet = VK_NULL_HANDLE;
     bool m_debugUtils = false;
     bool m_surfaceSupported = false;    // VK_KHR_surface and a platform surface extension are enabled
     bool m_swapchainSupported = false;  // VK_KHR_swapchain is enabled on the device
@@ -210,9 +235,18 @@ private:
 
     HandlePool<BufferRecord, BufferHandle> m_buffers;
     HandlePool<TextureRecord, TextureHandle> m_textures;
+    HandlePool<SamplerRecord, SamplerHandle> m_samplers;
     HandlePool<ShaderRecord, ShaderHandle> m_shaders;
     HandlePool<PipelineRecord, PipelineHandle> m_pipelines;
     HandlePool<SwapchainRecord, SwapchainHandle> m_swapchains;
+
+    u32 m_bindlessAllocations = 0;  // high-water mark for textures (counts up to capacity)
+    u32 m_bindlessSamplerAllocations = 0;
+    std::pmr::vector<u32> m_freeTextureSlots;
+    std::pmr::vector<u32> m_freeSamplerSlots;
+    // Bindless slots are returned only once the frames that might read them have finished.
+    std::pmr::vector<std::pair<u32, u64>> m_pendingTextureSlots;
+    std::pmr::vector<std::pair<u32, u64>> m_pendingSamplerSlots;
 
     FrameSlot m_frames[kFramesInFlight];
     u32 m_frameIndex = 0;
@@ -240,6 +274,7 @@ public:
                     usize destinationOffset) override;
     void copyBufferToTexture(BufferHandle source, TextureHandle destination) override;
     void copyTextureToBuffer(TextureHandle source, BufferHandle destination) override;
+    void generateMips(TextureHandle texture) override;
 
     void beginRendering(const RenderPassDesc& pass) override;
     void endRendering() override;

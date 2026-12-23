@@ -4,14 +4,16 @@
 set(SPES_GPU_TEST_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 
 add_executable(spes_gpu_tests
-    test_render_graph_gpu.cpp)
-target_link_libraries(spes_gpu_tests PRIVATE spes::render spes::rhi_vulkan spes_test_support)
+    test_render_graph_gpu.cpp
+    test_textured_mesh_gpu.cpp)
+target_link_libraries(spes_gpu_tests PRIVATE spes::core spes::math spes::render spes::rhi_vulkan spes_test_support)
 spes_apply_test_options(spes_gpu_tests)
 set_target_properties(spes_gpu_tests PROPERTIES FOLDER "tests")
 
 if(SPES_SLANGC_EXECUTABLE)
     spes_compile_slang(spes_gpu_test_shaders
-        SOURCES shaders/triangle.slang
+        SOURCES shaders/triangle.slang shaders/mip.slang
+                "${CMAKE_SOURCE_DIR}/samples/cube/shaders/mesh.slang"
         OUTPUT_DIR "${SPES_GPU_TEST_SHADER_DIR}")
     add_dependencies(spes_gpu_tests spes_gpu_test_shaders)
     target_compile_definitions(spes_gpu_tests PRIVATE

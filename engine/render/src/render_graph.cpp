@@ -64,7 +64,8 @@ bool isWrite(detail::AccessKind kind) {
 }
 
 bool sameDescription(const rhi::TextureDesc& a, const rhi::TextureDesc& b) {
-    return a.width == b.width && a.height == b.height && a.format == b.format && a.usage == b.usage;
+    return a.width == b.width && a.height == b.height && a.mipLevels == b.mipLevels && a.format == b.format &&
+           a.usage == b.usage;
 }
 
 template <typename... Args> void appendFormat(std::pmr::string& out, const char* format, Args... args) {

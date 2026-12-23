@@ -2,6 +2,19 @@
 
 namespace spes::rhi {
 
+u32 fullMipLevels(u32 width, u32 height) {
+    if (width == 0 || height == 0) {
+        return 0;
+    }
+    u32 levels = 1;
+    u32 size = width > height ? width : height;
+    while (size > 1) {
+        size >>= 1;
+        ++levels;
+    }
+    return levels;
+}
+
 usize formatSizeBytes(Format format) {
     switch (format) {
     case Format::R8Unorm:

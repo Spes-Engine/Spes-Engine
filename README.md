@@ -4,7 +4,7 @@
 
 **Spes Engine** is an open-source, cross-platform game engine focused on realistic real-time graphics, fast iteration, and freedom for developers to choose their own language and workflow.
 
-**Status: pre-alpha foundation.** The `core` and `math` libraries, the job system, and the platform layer (SDL3 window, input, filesystem, timing) exist and are tested on Windows and Linux; there is no renderer or playable scene yet. This document describes where the project is headed and the decisions already made.
+**Status: pre-alpha foundation.** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, and the render graph exist and are tested on Windows and Linux; the `samples/cube` sample renders a lit, textured cube with depth testing and a fly camera. This document describes where the project is headed and the decisions already made.
 
 ---
 
@@ -153,7 +153,7 @@ cmake/
 - [x] Slang integration: shaders compiled to SPIR-V at build time
 - [ ] Shader reflection and hot reload (`engine/shader` has compile, cache, minimal reflection and a hot-reload building block, see `docs/shaders.md`; not wired into the renderer yet)
 - [x] Render graph v1: imported and transient resources, culling, automatic transitions, transient texture pool (see `docs/render-graph.md`)
-- [ ] Triangle → textured mesh → camera
+- [x] Triangle → textured mesh → camera (bindless samplers/textures, mipmaps, reverse-Z depth, fly camera, `samples/cube`)
 
 **Phase C: Content**
 - [ ] glTF importer into an internal binary format

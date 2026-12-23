@@ -38,6 +38,7 @@ public:
     void copyBuffer(BufferHandle, BufferHandle, usize, usize, usize) override {}
     void copyBufferToTexture(BufferHandle, TextureHandle) override {}
     void copyTextureToBuffer(TextureHandle, BufferHandle) override {}
+    void generateMips(TextureHandle) override {}
     void beginRendering(const RenderPassDesc&) override {}
     void endRendering() override {}
     void setViewport(f32, f32, f32, f32, f32, f32) override {}

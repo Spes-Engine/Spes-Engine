@@ -57,9 +57,14 @@ slot.
 | `readWrite(resource, state)` | both | `ShaderRead` / `ShaderWrite` |
 | `markSideEffect()` | never cull this pass | |
 
-Depth passes pass `DepthWrite` / `DepthRead` explicitly. The execute callback receives a `PassContext` with
-the `commands` list and `texture(id)` / `buffer(id)`, which return the real RHI handles. It calls
-`beginRendering()`, draws, copies and so on itself.
+Depth passes pass `DepthWrite` / `DepthRead` explicitly. A typical 3D pass declares its color target with
+`write(color)` and a transient `D32Float` depth texture (sized to match the backbuffer) with
+`write(depth, rhi::ResourceState::DepthWrite)`, then attaches both to `RenderPassDesc` with
+`depthAttachment.clearDepth = 0.0f` (reverse-Z) and a pipeline with `depthTest`, `depthWrite` and
+`CompareOp::GreaterEqual`. See `samples/cube/main.cpp`.
+
+The execute callback receives a `PassContext` with the `commands` list and `texture(id)` / `buffer(id)`,
+which return the real RHI handles. It calls `beginRendering()`, draws, copies and so on itself.
 
 Pass records and the closures are stored in a per-frame arena (`ArenaFunction`), reset by `beginFrame()`, so
 a steady-state frame does not allocate from the heap.
@@ -84,7 +89,7 @@ resources to their `finalState`. `execute()` requires a successful `compile()`.
 
 ## Transient texture pool
 
-- A pool keyed by (width, height, format, usage) recycles textures across frames.
+- A pool keyed by (width, height, mipLevels, format, usage) recycles textures across frames.
 - Within one frame, transients with the same description and **non-overlapping lifetimes share one
   texture**. (This reuses the texture, it is not memory aliasing.)
 - A pooled texture unused for `RenderGraph::kPoolRetentionFrames` (3) frames is destroyed. After a window

@@ -48,6 +48,11 @@ public:
     virtual void copyBufferToTexture(BufferHandle source, TextureHandle destination) = 0;
     virtual void copyTextureToBuffer(TextureHandle source, BufferHandle destination) = 0;
 
+    // Blits mip 0 down the full chain of a texture with mipLevels > 1. Must be called outside a render
+    // pass with the texture in CopySource or CopyDest; leaves the whole texture in ShaderRead (mip-level
+    // layouts are managed internally). Fails if the format cannot be linearly blitted.
+    virtual void generateMips(TextureHandle texture) = 0;
+
     // Attachments must be in the RenderTarget (color) or DepthWrite (depth) state. Beginning a pass
     // sets the viewport and scissor to cover the attachments.
     virtual void beginRendering(const RenderPassDesc& pass) = 0;
@@ -90,6 +95,14 @@ public:
 
     virtual Result<TextureHandle> createTexture(const TextureDesc& desc) = 0;
     virtual void destroyTexture(TextureHandle texture) = 0;
+
+    // Samplers and textures with TextureUsage::Sampled occupy slots in a global bindless descriptor set
+    // (set 0, binding 0 = sampled texture array, binding 1 = sampler array), available to every graphics
+    // pipeline. Slots are only reused once in-flight frames can no longer read them.
+    virtual Result<SamplerHandle> createSampler(const SamplerDesc& desc) = 0;
+    virtual void destroySampler(SamplerHandle sampler) = 0;
+    virtual u32 bindlessIndex(TextureHandle texture) const = 0;
+    virtual u32 bindlessIndex(SamplerHandle sampler) const = 0;
 
     virtual Result<ShaderHandle> createShader(const ShaderDesc& desc) = 0;
     virtual void destroyShader(ShaderHandle shader) = 0;
