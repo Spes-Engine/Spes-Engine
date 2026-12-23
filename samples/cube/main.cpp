@@ -22,6 +22,8 @@
 #include <string>
 #include <vector>
 
+#include "../common/fly_camera.h"
+
 #include "spes/core/log.h"
 #include "spes/core/memory_resource.h"
 #include "spes/platform/input.h"
@@ -94,57 +96,6 @@ bool loadSpirv(const std::string& path, std::vector<u32>& code) {
     file.seekg(0);
     file.read(reinterpret_cast<char*>(code.data()), size);
     return file.good();
-}
-
-// Right-handed rotation about +Y (column-major storage).
-Mat4 rotateY(f32 angle) {
-    const f32 c = std::cos(angle);
-    const f32 s = std::sin(angle);
-    return Mat4(Vec4(c, 0.0f, -s, 0.0f), Vec4(0.0f, 1.0f, 0.0f, 0.0f), Vec4(s, 0.0f, c, 0.0f),
-                Vec4(0.0f, 0.0f, 0.0f, 1.0f));
-}
-
-render::Camera orbitCamera(f32 time) {
-    render::Camera camera;
-    camera.position = Vec3(3.5f * std::sin(time), 1.6f, 3.5f * std::cos(time));
-    const Vec3 toOrigin = normalize(-camera.position);
-    camera.yaw = std::atan2(toOrigin.x, -toOrigin.z);
-    camera.pitch = std::asin(toOrigin.y);
-    return camera;
-}
-
-void updateFlyCamera(render::Camera& camera, const InputState& input, f32 dt) {
-    if (input.isMouseButtonDown(MouseButton::Right)) {
-        camera.yaw += static_cast<f32>(input.mouseDeltaX()) * 0.005f;
-        camera.pitch = std::clamp(camera.pitch - static_cast<f32>(input.mouseDeltaY()) * 0.005f, -1.5f, 1.5f);
-    }
-    const f32 speed =
-        (input.isKeyDown(KeyCode::LeftShift) || input.isKeyDown(KeyCode::RightShift)) ? 8.0f : 3.0f;
-    const Vec3 forward = camera.forward();
-    const Vec3 flatForward = normalize(Vec3(forward.x, 0.0f, forward.z));
-    const Vec3 right = camera.right();
-    Vec3 move;
-    if (input.isKeyDown(KeyCode::W)) {
-        move += flatForward;
-    }
-    if (input.isKeyDown(KeyCode::S)) {
-        move -= flatForward;
-    }
-    if (input.isKeyDown(KeyCode::D)) {
-        move += right;
-    }
-    if (input.isKeyDown(KeyCode::A)) {
-        move -= right;
-    }
-    if (input.isKeyDown(KeyCode::Space)) {
-        move.y += 1.0f;
-    }
-    if (input.isKeyDown(KeyCode::LeftControl)) {
-        move.y -= 1.0f;
-    }
-    if (length(move) > 0.0f) {
-        camera.position += normalize(move) * (speed * dt);
-    }
 }
 
 }  // namespace
@@ -376,13 +327,13 @@ int main(int argc, char** argv) {
             const f32 dt = static_cast<f32>(std::min(timer.tick(), 0.1));
             const f32 time = static_cast<f32>(frame) / 60.0f;
             if (maxFrames > 0) {
-                camera = orbitCamera(time);
+                camera = sample::orbitCamera(time);
             } else {
-                updateFlyCamera(camera, input, dt);
+                sample::updateFlyCamera(camera, input, dt);
             }
             input.endFrame();
 
-            const Mat4 model = rotateY(time * 0.8f);
+            const Mat4 model = sample::rotateY(time * 0.8f);
             const Mat4 viewProj =
                 camera.viewProjectionMatrix(static_cast<f32>(pixelWidth) / static_cast<f32>(pixelHeight));
             const render::MeshPushConstants constants =

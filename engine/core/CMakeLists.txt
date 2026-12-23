@@ -8,6 +8,7 @@ configure_file(
 spes_add_module(core
     SOURCES
         src/assert.cpp
+        src/content_id.cpp
         src/job_system.cpp
         src/log.cpp
         src/memory.cpp
@@ -26,6 +27,7 @@ target_compile_definitions(spes_core PUBLIC
 spes_add_module_tests(core
     SOURCES
         tests/test_assert.cpp
+        tests/test_content_id.cpp
         tests/test_hash.cpp
         tests/test_job_system.cpp
         tests/test_log.cpp

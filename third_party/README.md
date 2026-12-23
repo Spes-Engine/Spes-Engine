@@ -11,6 +11,8 @@ Every dependency must be permissively licensed and pinned to an exact version
 | volk | Fetched at configure time by `engine/rhi_vulkan/CMakeLists.txt` (exact tarball URL + `SHA256=` hash) | 1.4.350 | MIT |
 | Vulkan Memory Allocator | Fetched at configure time by `engine/rhi_vulkan/CMakeLists.txt` (exact tarball URL + `SHA256=` hash; our `src/vma_impl.cpp` compiles it) | v3.5.0 | MIT |
 | Slang (`slangc`) | Downloaded at configure time by `cmake/SpesSlang.cmake` (exact release URL + `SHA256=` hash). A build tool only: it compiles shaders and is never shipped. | v2026.24.2 | Apache-2.0 WITH LLVM-exception |
+| cgltf | Vendored in `engine/assets/third_party/cgltf.h` (single header, compiled by `src/cgltf_impl.cpp`) | 1.15 | MIT |
+| stb_image | Vendored in `engine/assets/third_party/stb_image.h` (single header, compiled by `src/stb_image_impl.cpp`) | v2.34 | Public domain / MIT |
 
 SDL3 is not committed to this repository; CMake downloads and hash-verifies
 `SDL3-3.4.22.tar.gz` on first configure. Its license text ships inside that
@@ -27,3 +29,16 @@ SHA-256. To use your own build, pass `-DSPES_SLANGC=/path/to/slangc` (or set the
 variable); `-DSPES_FETCH_SLANG=OFF` disables the download and falls back to `slangc` on `PATH`. CI passes
 `-DSPES_REQUIRE_SLANG=ON` so a missing compiler is a configure error instead of silently skipped shader
 tests. To update the pinned release, change the version and both hashes in `cmake/SpesSlang.cmake`.
+
+## glTF and image decoding
+
+`cgltf` and `stb_image` are vendored single-header C libraries used only by `engine/assets` for glTF
+parsing and PNG/JPEG decoding. Their SHA-256 hashes are pinned here so updates are auditable:
+
+| File | Version | SHA-256 |
+|---|---|---|
+| `engine/assets/third_party/cgltf.h` | 1.15 | `e378a21c084bf1f288bb799de827bb26906efb024255f1ecf1705ea13f11c6ec` |
+| `engine/assets/third_party/stb_image.h` | v2.34 | `dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020` |
+
+Each is compiled in its own translation unit with compiler warnings disabled (like `vma_impl.cpp`),
+so upstream C code does not fail our strict warning flags.

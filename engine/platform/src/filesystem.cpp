@@ -206,4 +206,42 @@ Result<std::string> executableDirectory() {
     return result;
 }
 
+Result<void> renameFile(std::string_view source, std::string_view destination) {
+    const fs::path sourcePath = pathFromUtf8(source);
+    const fs::path destinationPath = pathFromUtf8(destination);
+    std::error_code error;
+    if (!fs::exists(sourcePath, error)) {
+        return notFoundError();
+    }
+    if (destinationPath.has_parent_path()) {
+        fs::create_directories(destinationPath.parent_path(), error);
+        if (error) {
+            return ioError("failed to create the destination parent directories");
+        }
+    }
+    fs::rename(sourcePath, destinationPath, error);
+    if (error) {
+        SPES_LOG_ERROR("filesystem", "failed to rename '%.*s' -> '%.*s': %s", static_cast<int>(source.size()),
+                       source.data(), static_cast<int>(destination.size()), destination.data(),
+                       error.message().c_str());
+        return ioError("failed to rename the path");
+    }
+    return Result<void>{};
+}
+
+Result<void> removeFile(std::string_view path) {
+    const fs::path nativePath = pathFromUtf8(path);
+    std::error_code error;
+    if (!fs::exists(nativePath, error)) {
+        return notFoundError();
+    }
+    fs::remove(nativePath, error);
+    if (error) {
+        SPES_LOG_ERROR("filesystem", "failed to remove '%.*s': %s", static_cast<int>(path.size()),
+                       path.data(), error.message().c_str());
+        return ioError("failed to remove the path");
+    }
+    return Result<void>{};
+}
+
 }  // namespace spes

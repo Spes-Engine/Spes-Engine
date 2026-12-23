@@ -44,8 +44,10 @@ public:
     // Copies. Buffers must be in CopySource / CopyDest, textures likewise.
     virtual void copyBuffer(BufferHandle source, BufferHandle destination, usize sizeBytes,
                             usize sourceOffset, usize destinationOffset) = 0;
-    // Whole texture, tightly packed rows, no padding.
-    virtual void copyBufferToTexture(BufferHandle source, TextureHandle destination) = 0;
+    // Whole texture mip level, tightly packed rows, no padding. `bufferOffset` allows copying several
+    // mip levels from a single staging buffer; it must be 4-byte aligned.
+    virtual void copyBufferToTexture(BufferHandle source, TextureHandle destination, u32 mipLevel = 0,
+                                     usize bufferOffset = 0) = 0;
     virtual void copyTextureToBuffer(TextureHandle source, BufferHandle destination) = 0;
 
     // Blits mip 0 down the full chain of a texture with mipLevels > 1. Must be called outside a render

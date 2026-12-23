@@ -271,7 +271,8 @@ void VulkanCommandList::copyBuffer(BufferHandle source, BufferHandle destination
     vkCmdCopyBuffer(m_commandBuffer, src->buffer, dst->buffer, 1, &region);
 }
 
-void VulkanCommandList::copyBufferToTexture(BufferHandle source, TextureHandle destination) {
+void VulkanCommandList::copyBufferToTexture(BufferHandle source, TextureHandle destination, u32 mipLevel,
+                                            usize bufferOffset) {
     if (!m_recording || m_inRendering) {
         fail("copyBufferToTexture() must be called while recording, outside a render pass");
         return;
@@ -286,13 +287,21 @@ void VulkanCommandList::copyBufferToTexture(BufferHandle source, TextureHandle d
         fail("copyBufferToTexture(): the buffer must be in CopySource and the texture in CopyDest");
         return;
     }
-    if (src->size < static_cast<usize>(dst->width) * dst->height * formatSizeBytes(dst->format)) {
-        fail("copyBufferToTexture(): the buffer is smaller than the texture");
+    if (mipLevel >= dst->mipLevels || (bufferOffset % 4) != 0) {
+        fail("copyBufferToTexture(): invalid mip level or unaligned buffer offset");
+        return;
+    }
+    const u32 width = std::max(1u, dst->width >> mipLevel);
+    const u32 height = std::max(1u, dst->height >> mipLevel);
+    const usize bytes = static_cast<usize>(width) * height * formatSizeBytes(dst->format);
+    if (bufferOffset > src->size || bytes > src->size - bufferOffset) {
+        fail("copyBufferToTexture(): the buffer is smaller than the texture mip");
         return;
     }
     VkBufferImageCopy region{};
-    region.imageSubresource = {dst->aspect, 0, 0, 1};
-    region.imageExtent = {dst->width, dst->height, 1};
+    region.bufferOffset = bufferOffset;
+    region.imageSubresource = {dst->aspect, mipLevel, 0, 1};
+    region.imageExtent = {width, height, 1};
     vkCmdCopyBufferToImage(m_commandBuffer, src->buffer, dst->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
                            &region);
 }
@@ -348,9 +357,10 @@ void VulkanCommandList::generateMips(TextureHandle texture) {
     }
     VkFormatProperties properties{};
     vkGetPhysicalDeviceFormatProperties(m_device.physicalDevice(), toVkFormat(record->format), &properties);
-    constexpr VkFormatFeatureFlags kBlitFeatures = VK_FORMAT_FEATURE_BLIT_SRC_BIT |
-                                                   VK_FORMAT_FEATURE_BLIT_DST_BIT |
-                                                   VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    constexpr VkFormatFeatureFlags kBlitFeatures =
+        static_cast<VkFormatFeatureFlags>(VK_FORMAT_FEATURE_BLIT_SRC_BIT) |
+        static_cast<VkFormatFeatureFlags>(VK_FORMAT_FEATURE_BLIT_DST_BIT) |
+        static_cast<VkFormatFeatureFlags>(VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
     if ((properties.optimalTilingFeatures & kBlitFeatures) != kBlitFeatures) {
         fail("generateMips(): the texture format cannot be linearly blitted");
         return;

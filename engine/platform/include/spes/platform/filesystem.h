@@ -55,4 +55,11 @@ Result<std::string> currentDirectory();
 // The directory containing the running executable (no trailing separator).
 Result<std::string> executableDirectory();
 
+// Renames/moves a path atomically when source and destination are on the same filesystem.
+// Replaces an existing destination file where the platform allows it.
+Result<void> renameFile(std::string_view source, std::string_view destination);
+
+// Removes a file or an empty directory. Returns NotFound for a missing path.
+Result<void> removeFile(std::string_view path);
+
 }  // namespace spes

@@ -36,7 +36,7 @@ public:
     }
 
     void copyBuffer(BufferHandle, BufferHandle, usize, usize, usize) override {}
-    void copyBufferToTexture(BufferHandle, TextureHandle) override {}
+    void copyBufferToTexture(BufferHandle, TextureHandle, u32, usize) override {}
     void copyTextureToBuffer(TextureHandle, BufferHandle) override {}
     void generateMips(TextureHandle) override {}
     void beginRendering(const RenderPassDesc&) override {}

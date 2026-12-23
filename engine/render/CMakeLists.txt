@@ -3,13 +3,15 @@ spes_add_module(render
         src/camera.cpp
         src/checkerboard.cpp
         src/mesh.cpp
+        src/model_loader.cpp
         src/render_graph.cpp
         src/upload.cpp
         src/vertex.cpp
     DEPENDS
         spes::core
         spes::math
-        spes::rhi)
+        spes::rhi
+        spes::assets)
 
 spes_add_module_tests(render
     SOURCES

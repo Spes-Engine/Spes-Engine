@@ -147,3 +147,21 @@ TEST_CASE("current and executable directories are absolute and non-empty") {
     CHECK(executable.value().back() != '/');
     CHECK(executable.value().back() != '\\');
 }
+TEST_CASE("rename and remove files") {
+    TempDirectory temp;
+    const std::string source = temp.file("a.txt");
+    const std::string renamed = temp.file("b.txt");
+    REQUIRE(writeFileText(source, "data"));
+
+    REQUIRE(renameFile(source, renamed));
+    CHECK_FALSE(pathExists(source));
+    CHECK(pathExists(renamed));
+    const Result<std::string> text = readFileText(renamed);
+    REQUIRE(text);
+    CHECK(text.value() == "data");
+
+    REQUIRE(removeFile(renamed));
+    CHECK_FALSE(pathExists(renamed));
+    CHECK_FALSE(removeFile(renamed));
+    CHECK_FALSE(renameFile(source, renamed));
+}

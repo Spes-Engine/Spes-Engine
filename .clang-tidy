@@ -10,4 +10,5 @@ Checks: >
   readability-misleading-indentation,
   readability-redundant-control-flow
 WarningsAsErrors: ''
-HeaderFilterRegex: '^.*/engine/.*'
+# Vendored C headers in engine/assets/third_party are compiled with warnings off.
+HeaderFilterRegex: '^.*/engine/[^/]+/(include|src|tests)/.*'

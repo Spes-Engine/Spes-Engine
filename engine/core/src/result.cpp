@@ -20,6 +20,8 @@ const char* errorCodeName(ErrorCode code) {
         return "IoError";
     case ErrorCode::Unsupported:
         return "Unsupported";
+    case ErrorCode::InvalidData:
+        return "InvalidData";
     case ErrorCode::OutOfDate:
         return "OutOfDate";
     }

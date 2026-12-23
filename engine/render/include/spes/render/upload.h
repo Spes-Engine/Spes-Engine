@@ -1,5 +1,7 @@
 #pragma once
 
+#include <span>
+
 #include "spes/core/result.h"
 #include "spes/core/types.h"
 #include "spes/rhi/device.h"
@@ -23,5 +25,10 @@ Result<rhi::BufferHandle> uploadBuffer(rhi::Device& device, const void* data, us
 
 Result<rhi::TextureHandle> uploadTexture(rhi::Device& device, const void* data, usize sizeBytes,
                                          const rhi::TextureDesc& desc, bool generateMips = false);
+
+// Uploads a full chain of CPU-precomputed mip levels (mips[0] is the largest). `mips.size()` must equal
+// `desc.mipLevels`; no GPU mip generation is performed. The texture is left in ShaderRead.
+Result<rhi::TextureHandle> uploadTextureMips(rhi::Device& device, std::span<const std::span<const u8>> mips,
+                                             const rhi::TextureDesc& desc);
 
 }  // namespace spes::render

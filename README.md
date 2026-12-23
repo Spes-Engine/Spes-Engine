@@ -4,7 +4,7 @@
 
 **Spes Engine** is an open-source, cross-platform game engine focused on realistic real-time graphics, fast iteration, and freedom for developers to choose their own language and workflow.
 
-**Status: pre-alpha foundation.** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, and the render graph exist and are tested on Windows and Linux; the `samples/cube` sample renders a lit, textured cube with depth testing and a fly camera. This document describes where the project is headed and the decisions already made.
+**Status: pre-alpha foundation.** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, the render graph, the glTF importer and content-addressed asset database exist and are tested on Windows and Linux; `samples/cube` renders a lit, textured cube with depth testing and a fly camera, and `samples/model` renders an imported glTF model. This document describes where the project is headed and the decisions already made.
 
 ---
 
@@ -156,8 +156,8 @@ cmake/
 - [x] Triangle → textured mesh → camera (bindless samplers/textures, mipmaps, reverse-Z depth, fly camera, `samples/cube`)
 
 **Phase C: Content**
-- [ ] glTF importer into an internal binary format
-- [ ] Asset database: content-addressed storage and dependency graph
+- [x] glTF importer into an internal binary format (see `docs/assets.md`)
+- [x] Asset database: content-addressed storage and dependency graph
 
 **Phase D: Look**
 - [ ] PBR materials and image-based lighting
@@ -233,6 +233,20 @@ Useful options: `-DSPES_WARNINGS_AS_ERRORS=ON` (used in CI), `-DSPES_FORCE_ASSER
 The first configure downloads two things (both hash-verified): SDL3 and the Slang shader compiler (about 85 MB). Slang is not downloaded if you pass `-DSPES_SLANGC=/path/to/slangc` (or set the `SPES_SLANGC` environment variable); `-DSPES_FETCH_SLANG=OFF` looks for `slangc` on `PATH` instead. Details in `third_party/README.md`.
 
 Samples live in `samples/` and are built by default (`-DSPES_BUILD_SAMPLES=OFF` to skip). Run the triangle with `build/<preset>/samples/triangle/spes_sample_triangle`. Its smoke test opens a real window, so on a Linux machine without a display it uses `xvfb-run` (`sudo apt install xvfb xauth`).
+
+The asset CLI `spes_assetc` is built with tools (`-DSPES_BUILD_TOOLS=ON`, the default):
+
+```
+spes_assetc import <file.gltf|file.glb> --root <asset-root>
+spes_assetc list --root <asset-root>
+spes_assetc deps <asset-name> --root <asset-root>
+spes_assetc gc --root <asset-root>
+```
+
+To view an imported model, pass the same root and the model's asset name to
+`build/<preset>/samples/model/spes_sample_model --assets=<asset-root> --model=<name>`.
+Its smoke test imports `tests/data/test_quad.gltf` with `assetc` at build time and runs a few
+deterministic frames; see `docs/assets.md` for the storage layout and formats.
 
 The graphics tests need a Vulkan 1.3 device. Without one they skip themselves, and setting `SPES_REQUIRE_GPU=1` turns a missing device into a failure. On Linux machines without a GPU, a software driver works: `sudo apt install mesa-vulkan-drivers libvulkan1 vulkan-validationlayers` (CI does exactly this).
 

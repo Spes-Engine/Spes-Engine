@@ -1,7 +1,9 @@
 #include "spes/render/upload.h"
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
+#include <vector>
 
 #include "spes/core/assert.h"
 
@@ -140,6 +142,89 @@ Result<rhi::TextureHandle> uploadTexture(rhi::Device& device, const void* data, 
     } else {
         commands->transition(destination, rhi::ResourceState::ShaderRead);
     }
+    Result<void> ended = commands->end();
+    if (ended) {
+        ended = device.submit(*commands);
+    }
+    commands.reset();
+    device.destroyBuffer(staging);
+    if (!ended) {
+        device.destroyTexture(destination);
+        return ended.error();
+    }
+    return destination;
+}
+
+Result<rhi::TextureHandle> uploadTextureMips(rhi::Device& device, std::span<const std::span<const u8>> mips,
+                                             const rhi::TextureDesc& desc) {
+    if (mips.empty() || mips.size() != desc.mipLevels) {
+        return failed<rhi::TextureHandle>(
+            makeError(ErrorCode::InvalidArgument, "uploadTextureMips: mip count mismatch"));
+    }
+    const usize bytesPerPixel = rhi::formatSizeBytes(desc.format);
+    std::vector<usize> offsets;
+    offsets.reserve(mips.size());
+    usize total = 0;
+    for (u32 level = 0; level < mips.size(); ++level) {
+        const u32 width = std::max(1u, desc.width >> level);
+        const u32 height = std::max(1u, desc.height >> level);
+        const usize expected = static_cast<usize>(width) * height * bytesPerPixel;
+        if (mips[level].size() < expected) {
+            return failed<rhi::TextureHandle>(
+                makeError(ErrorCode::InvalidArgument, "uploadTextureMips: mip data is too small"));
+        }
+        total = (total + 3u) & ~static_cast<usize>(3u);  // 4-byte alignment for copyBufferToTexture
+        offsets.push_back(total);
+        total += expected;
+    }
+
+    const Result<rhi::BufferHandle> stagingResult =
+        device.createBuffer({.size = total,
+                             .usage = rhi::BufferUsage::CopySource,
+                             .memory = rhi::MemoryType::Upload,
+                             .debugName = desc.debugName});
+    if (!stagingResult) {
+        return stagingResult.error();
+    }
+    const rhi::BufferHandle staging = stagingResult.value();
+    void* mapped = device.mapBuffer(staging);
+    if (mapped == nullptr) {
+        device.destroyBuffer(staging);
+        return failed<rhi::TextureHandle>(
+            makeError(ErrorCode::OutOfMemory, "could not map the upload buffer"));
+    }
+    auto* bytes = static_cast<u8*>(mapped);
+    for (u32 level = 0; level < mips.size(); ++level) {
+        const u32 width = std::max(1u, desc.width >> level);
+        const u32 height = std::max(1u, desc.height >> level);
+        std::memcpy(bytes + offsets[level], mips[level].data(),
+                    static_cast<usize>(width) * height * bytesPerPixel);
+    }
+    device.flushBuffer(staging);
+
+    rhi::TextureDesc gpuDesc = desc;
+    gpuDesc.usage = desc.usage | rhi::TextureUsage::CopyDest;
+    const Result<rhi::TextureHandle> destinationResult = device.createTexture(gpuDesc);
+    if (!destinationResult) {
+        device.destroyBuffer(staging);
+        return destinationResult.error();
+    }
+    const rhi::TextureHandle destination = destinationResult.value();
+
+    Result<std::unique_ptr<rhi::CommandList>> commandsResult = device.createCommandList();
+    if (!commandsResult) {
+        device.destroyTexture(destination);
+        device.destroyBuffer(staging);
+        return commandsResult.error();
+    }
+    std::unique_ptr<rhi::CommandList> commands = std::move(commandsResult.value());
+    commands->begin();
+    commands->transition(staging, rhi::ResourceState::CopySource);
+    commands->transition(destination, rhi::ResourceState::CopyDest);
+    for (u32 level = 0; level < mips.size(); ++level) {
+        commands->copyBufferToTexture(staging, destination, level, offsets[level]);
+    }
+    commands->transition(destination, rhi::ResourceState::ShaderRead);
     Result<void> ended = commands->end();
     if (ended) {
         ended = device.submit(*commands);

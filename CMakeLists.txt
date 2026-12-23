@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(SpesEngine
-    VERSION 0.7.0
+    VERSION 0.8.0
     DESCRIPTION "Spes Engine: an open-source, cross-platform game engine"
     LANGUAGES CXX)
 
@@ -49,11 +49,12 @@ if(SPES_BUILD_TESTS)
 endif()
 
 add_subdirectory(engine)
-add_subdirectory(samples)
 
 if(SPES_BUILD_TOOLS)
     add_subdirectory(tools)
 endif()
+
+add_subdirectory(samples)
 
 if(SPES_BUILD_TESTS)
     add_subdirectory(tests/gpu)

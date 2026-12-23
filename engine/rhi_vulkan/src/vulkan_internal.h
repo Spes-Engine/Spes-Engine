@@ -272,7 +272,8 @@ public:
 
     void copyBuffer(BufferHandle source, BufferHandle destination, usize sizeBytes, usize sourceOffset,
                     usize destinationOffset) override;
-    void copyBufferToTexture(BufferHandle source, TextureHandle destination) override;
+    void copyBufferToTexture(BufferHandle source, TextureHandle destination, u32 mipLevel = 0,
+                             usize bufferOffset = 0) override;
     void copyTextureToBuffer(TextureHandle source, BufferHandle destination) override;
     void generateMips(TextureHandle texture) override;
 
