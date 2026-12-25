@@ -68,6 +68,7 @@ Result<rhi::BufferHandle> uploadBuffer(rhi::Device& device, const void* data, us
         hasFlag(usage, rhi::BufferUsage::Vertex)    ? rhi::ResourceState::VertexBuffer
         : hasFlag(usage, rhi::BufferUsage::Index)   ? rhi::ResourceState::IndexBuffer
         : hasFlag(usage, rhi::BufferUsage::Uniform) ? rhi::ResourceState::ConstantBuffer
+        : hasFlag(usage, rhi::BufferUsage::Storage) ? rhi::ResourceState::ShaderRead
                                                     : rhi::ResourceState::CopyDest;
     commands->transition(destination, finalState);
     Result<void> ended = commands->end();

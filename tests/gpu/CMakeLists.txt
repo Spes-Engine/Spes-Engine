@@ -4,6 +4,7 @@
 set(SPES_GPU_TEST_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 
 add_executable(spes_gpu_tests
+    test_pbr_gpu.cpp
     test_render_graph_gpu.cpp
     test_textured_mesh_gpu.cpp
     test_model_gpu.cpp)
@@ -16,7 +17,7 @@ target_compile_definitions(spes_gpu_tests PRIVATE
 
 if(SPES_SLANGC_EXECUTABLE)
     spes_compile_slang(spes_gpu_test_shaders
-        SOURCES shaders/triangle.slang shaders/mip.slang
+        SOURCES shaders/triangle.slang shaders/mip.slang shaders/cube_sample.slang
                 "${CMAKE_SOURCE_DIR}/samples/cube/shaders/mesh.slang"
         OUTPUT_DIR "${SPES_GPU_TEST_SHADER_DIR}")
     add_dependencies(spes_gpu_tests spes_gpu_test_shaders)
@@ -25,6 +26,10 @@ if(SPES_SLANGC_EXECUTABLE)
         "SPES_GPU_TEST_SHADER_DIR=\"${SPES_GPU_TEST_SHADER_DIR}\"")
 else()
     target_compile_definitions(spes_gpu_tests PRIVATE SPES_HAVE_TEST_SHADERS=0)
+endif()
+if(TARGET spes_render_shaders)
+    add_dependencies(spes_gpu_tests spes_render_shaders)
+    target_compile_definitions(spes_gpu_tests PRIVATE SPES_HAVE_RENDER_SHADERS=1)
 endif()
 
 add_test(NAME spes_gpu COMMAND spes_gpu_tests)

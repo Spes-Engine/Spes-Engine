@@ -321,8 +321,9 @@ TEST_CASE("re-import prunes removed assets and shared color/data image stays lin
     REQUIRE(first);
     const auto* firstMat = db.findByName("shared/material_0.mat");
     REQUIRE(firstMat != nullptr);
+    const AssetId firstMatId = firstMat->id;  // loadManifest() reallocates m_records
     REQUIRE(db.loadManifest());
-    auto mat = db.loadMaterial(firstMat->id);
+    auto mat = db.loadMaterial(firstMatId);
     REQUIRE(mat);
     auto tex = db.loadTexture(mat.value().baseColorTexture);
     REQUIRE(tex);
@@ -341,7 +342,7 @@ TEST_CASE("re-import prunes removed assets and shared color/data image stays lin
     auto second = db.importGltf(source);
     REQUIRE(second);
     CHECK_FALSE(second.value().cacheHit);
-    CHECK(db.find(firstMat->id) == nullptr);
+    CHECK(db.find(firstMatId) == nullptr);
     CHECK(db.findByName("shared/texture_0.tex") == nullptr);
     CHECK(db.findByName("shared/material_default.mat") != nullptr);
 }

@@ -27,6 +27,10 @@ MeshData createCubeMeshData(std::pmr::memory_resource& resource);
 // A horizontal XZ plane at y = 0 with +Y normals, spanning [-halfExtent, halfExtent] on both axes.
 MeshData createPlaneMeshData(f32 halfExtent, std::pmr::memory_resource& resource);
 
+// A UV sphere of `radius` centered at the origin with analytic normals and tangents, `segments`
+// longitude divisions and `rings` latitude divisions (both >= 3). Winding is CCW from outside.
+MeshData createSphereMeshData(f32 radius, u32 segments, u32 rings, std::pmr::memory_resource& resource);
+
 // GPU buffers for a MeshData, uploaded with render::uploadBuffer(). Destroy with destroyMesh().
 struct Mesh {
     rhi::BufferHandle vertexBuffer;

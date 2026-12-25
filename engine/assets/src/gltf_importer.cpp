@@ -17,7 +17,7 @@
 namespace spes::assets {
 namespace {
 
-constexpr u32 kImporterVersion = 1;
+constexpr u32 kImporterVersion = 2;
 constexpr u32 kMaxImportVertices = 500'000;
 constexpr u32 kMaxImportIndices = 1'500'000;
 constexpr u32 kMaxImportTexDimension = 4096;
@@ -301,6 +301,16 @@ bool readAccessorVec2(const cgltf_accessor& accessor, cgltf_size index, Vec2& ou
     }
     out = Vec2(static_cast<f32>(v[0]), static_cast<f32>(v[1]));
     return std::isfinite(out.x) && std::isfinite(out.y);
+}
+
+bool readAccessorVec4(const cgltf_accessor& accessor, cgltf_size index, Vec4& out) {
+    cgltf_float v[4] = {0, 0, 0, 0};
+    if (!cgltf_accessor_read_float(&accessor, index, v, 4)) {
+        return false;
+    }
+    out =
+        Vec4(static_cast<f32>(v[0]), static_cast<f32>(v[1]), static_cast<f32>(v[2]), static_cast<f32>(v[3]));
+    return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z) && std::isfinite(out.w);
 }
 
 std::string parentDir(std::string_view path) {
@@ -696,10 +706,13 @@ Result<ImportResult> AssetDatabase::importGltf(std::string_view sourcePath) {
             mat.metallicRoughnessTexture = textureIdFor(pbr.metallic_roughness_texture);
         }
         mat.normalTexture = textureIdFor(src.normal_texture);
+        mat.normalScale = static_cast<f32>(src.normal_texture.scale);
         mat.emissiveFactor =
             Vec3(static_cast<f32>(src.emissive_factor[0]), static_cast<f32>(src.emissive_factor[1]),
                  static_cast<f32>(src.emissive_factor[2]));
         mat.emissiveTexture = textureIdFor(src.emissive_texture);
+        mat.occlusionTexture = textureIdFor(src.occlusion_texture);
+        mat.occlusionStrength = static_cast<f32>(src.occlusion_texture.scale);
         if (src.alpha_mode == cgltf_alpha_mode_mask) {
             mat.alphaMode = AlphaMode::Mask;
         } else if (src.alpha_mode == cgltf_alpha_mode_blend) {
@@ -735,6 +748,8 @@ Result<ImportResult> AssetDatabase::importGltf(std::string_view sourcePath) {
             record.dependencies.push_back(mat.normalTexture);
         if (mat.emissiveTexture != 0)
             record.dependencies.push_back(mat.emissiveTexture);
+        if (mat.occlusionTexture != 0)
+            record.dependencies.push_back(mat.occlusionTexture);
         std::sort(record.dependencies.begin(), record.dependencies.end());
         record.dependencies.erase(std::unique(record.dependencies.begin(), record.dependencies.end()),
                                   record.dependencies.end());
@@ -794,6 +809,7 @@ Result<ImportResult> AssetDatabase::importGltf(std::string_view sourcePath) {
                 return makeError(ErrorCode::InvalidData, "primitive missing POSITION");
             }
             const cgltf_accessor* nrmAcc = findAttribute(prim, cgltf_attribute_type_normal);
+            const cgltf_accessor* tanAcc = findAttribute(prim, cgltf_attribute_type_tangent);
             const cgltf_accessor* uvAcc = findAttribute(prim, cgltf_attribute_type_texcoord, 0);
             const cgltf_size vertexCount = posAcc->count;
             if (vertexCount == 0 || vertexCount > kMaxImportVertices) {
@@ -829,8 +845,12 @@ Result<ImportResult> AssetDatabase::importGltf(std::string_view sourcePath) {
 
             std::pmr::vector<Vec3> positions(m_resource);
             std::pmr::vector<Vec2> uvs(m_resource);
+            std::pmr::vector<Vec4> srcTangents(m_resource);
             positions.resize(static_cast<usize>(vertexCount));
             uvs.resize(static_cast<usize>(vertexCount));
+            if (tanAcc != nullptr) {
+                srcTangents.resize(static_cast<usize>(vertexCount));
+            }
             for (cgltf_size vi = 0; vi < vertexCount; ++vi) {
                 Vec3 p;
                 if (!readAccessorVec3(*posAcc, vi, p)) {
@@ -842,6 +862,10 @@ Result<ImportResult> AssetDatabase::importGltf(std::string_view sourcePath) {
                 }
                 positions[static_cast<usize>(vi)] = p;
                 uvs[static_cast<usize>(vi)] = uv;
+                if (tanAcc != nullptr &&
+                    !readAccessorVec4(*tanAcc, vi, srcTangents[static_cast<usize>(vi)])) {
+                    return makeError(ErrorCode::InvalidData, "failed to read TANGENT");
+                }
             }
 
             MeshAsset meshAsset(m_resource);
@@ -852,8 +876,10 @@ Result<ImportResult> AssetDatabase::importGltf(std::string_view sourcePath) {
                     if (!readAccessorVec3(*nrmAcc, vi, n)) {
                         return makeError(ErrorCode::InvalidData, "failed to read NORMAL");
                     }
-                    meshAsset.vertices[static_cast<usize>(vi)] =
-                        MeshVertex{positions[static_cast<usize>(vi)], n, uvs[static_cast<usize>(vi)]};
+                    const Vec4 tangent = tanAcc != nullptr ? srcTangents[static_cast<usize>(vi)]
+                                                           : Vec4(0.0f, 0.0f, 0.0f, 1.0f);
+                    meshAsset.vertices[static_cast<usize>(vi)] = MeshVertex{
+                        positions[static_cast<usize>(vi)], n, uvs[static_cast<usize>(vi)], tangent};
                 }
                 meshAsset.indices = indices;
             } else {
@@ -877,8 +903,16 @@ Result<ImportResult> AssetDatabase::importGltf(std::string_view sourcePath) {
                     for (usize j = 0; j < 3; ++j) {
                         const u32 src = indices[k + j];
                         meshAsset.indices[k + j] = static_cast<u32>(meshAsset.vertices.size());
-                        meshAsset.vertices.push_back(MeshVertex{positions[src], n, uvs[src]});
+                        const Vec4 tangent =
+                            tanAcc != nullptr ? srcTangents[src] : Vec4(0.0f, 0.0f, 0.0f, 1.0f);
+                        meshAsset.vertices.push_back(MeshVertex{positions[src], n, uvs[src], tangent});
                     }
+                }
+            }
+            if (tanAcc == nullptr) {
+                const Result<void> generated = generateTangents(meshAsset.vertices, meshAsset.indices);
+                if (!generated) {
+                    return generated.error();
                 }
             }
             // Bounds

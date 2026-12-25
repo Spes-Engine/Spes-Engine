@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bit>
 #include <cmath>
 
 #include "spes/core/types.h"
@@ -36,6 +37,27 @@ constexpr bool nearlyEqual(f32 a, f32 b, f32 tolerance = 1e-5f) {
     const f32 difference = absolute(a - b);
     const f32 scale = absolute(a) > absolute(b) ? absolute(a) : absolute(b);
     return difference <= tolerance * (scale > 1.0f ? scale : 1.0f);
+}
+
+// Decodes an IEEE 754 binary16 half to binary32. Used by GPU tests to read back RGBA16F/RG16F textures
+// without bit-casting through host float endianness assumptions.
+constexpr f32 halfToFloat(u16 bits) {
+    const u32 sign = static_cast<u32>(bits & 0x8000u) << 16;
+    const u32 exponent = (bits >> 10) & 0x1fu;
+    const u32 mantissa = bits & 0x03ffu;
+    if (exponent == 0) {
+        if (mantissa == 0) {
+            return sign == 0 ? 0.0f : -0.0f;
+        }
+        // Subnormal: (mantissa / 1024) * 2^-14 == mantissa * 2^-24.
+        f32 value = static_cast<f32>(mantissa) * (1.0f / 16777216.0f);
+        return sign == 0 ? value : -value;
+    }
+    if (exponent == 31) {
+        // Inf / NaN: keep the payload bits.
+        return std::bit_cast<f32>(sign | 0x7f800000u | (static_cast<u32>(mantissa) << 13));
+    }
+    return std::bit_cast<f32>(sign | ((exponent + 112u) << 23) | (mantissa << 13));
 }
 
 }  // namespace spes

@@ -64,6 +64,9 @@ descriptor set** shared by every graphics pipeline:
 |---|---|---|---|
 | 0 | 0 | `Texture2D g_textures[]` | `bindlessIndex(TextureHandle)` |
 | 0 | 1 | `SamplerState g_samplers[]` | `bindlessIndex(SamplerHandle)` |
+| 0 | 2 | `TextureCube g_cubes[]` | `bindlessIndex(TextureHandle)` for cube textures |
+| 0 | 3 | `StructuredBuffer g_frames[]` (storage buffers) | `bindlessIndex(BufferHandle)` for `BufferUsage::Storage` |
+| 0 | 4 | `StructuredBuffer g_materials[]` (same slot as binding 3) | the same index, read through binding 4 |
 
 Pass those indices in push constants and index with `NonUniformResourceIndex` in Slang (see
 `samples/cube/shaders/mesh.slang`). `kInvalidBindlessIndex` signals an invalid handle or full array. Slots
@@ -79,6 +82,31 @@ and currently in `CopySource` or `CopyDest`; it records an undo entry so a disca
 rolls the state back. Formats without
 linear blit support fail with a recording error. `render::uploadTexture()` does the upload plus mip generation
 in one blocking, load-time call.
+
+Samplers use linear mip filtering over an unbounded LOD range, so trilinear sampling and `SampleLevel` both
+work. `AddressMode::ClampToEdge` is used for environment and prefiltered cube maps.
+
+## Cube maps, texture arrays and attachments
+
+`TextureDesc::arrayLayers` (default 1) creates array images. `TextureDesc::cube = true` creates a
+cube-compatible image with 6 layers, which must be square. Cube textures are sampled through the cube
+bindless array (binding 2 above). `mipLevels` and `generateMips()` apply to every layer.
+
+A color attachment renders to one subresource: `ColorAttachment::mipLevel` and `ColorAttachment::arrayLayer`
+(both default 0) select one mip and one layer, for example one cube face. State tracking is still one
+`ResourceState` per whole texture, so the caller transitions the whole texture to `RenderTarget` for the
+faces it renders and to `ShaderRead` afterwards. The Vulkan backend creates per-subresource image views on
+demand and destroys them with the texture, after the usual deferred destruction.
+
+## Structured data for shaders
+
+The chosen approach is **bindless storage buffers**: a buffer created with `BufferUsage::Storage` gets a slot
+in set 0, bindings 3 and 4 (see the table above). Shaders read it as a `StructuredBuffer` indexed with
+`NonUniformResourceIndex`, and the slot index travels in push constants. Buffer device addresses were not used.
+`render::FrameUploadRing` (`engine/render/include/spes/render/pbr_types.h`) bump-allocates per-frame scene
+constants inside one storage buffer per frame slot; materials are uploaded once as an array.
+
+Tests can read `RGBA16F` and `RG16F` data back with `math::halfToFloat()` (`engine/math/include/spes/math/scalar.h`).
 
 ## Memory
 

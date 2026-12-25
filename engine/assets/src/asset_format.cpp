@@ -232,12 +232,75 @@ Result<BinaryBlob> encodeMesh(const MeshAsset& mesh) {
         w.vec3(v.normal);
         w.f32v(v.uv.x);
         w.f32v(v.uv.y);
+        w.vec4(v.tangent);
     }
     for (const u32 index : mesh.indices) {
         w.u32v(index);
     }
     blob.bytes = std::move(w.bytes());
     return blob;
+}
+
+Result<void> generateTangents(std::pmr::vector<MeshVertex>& vertices, const std::pmr::vector<u32>& indices) {
+    if (vertices.empty() || indices.size() % 3 != 0) {
+        return makeError(ErrorCode::InvalidArgument, "generateTangents needs vertices and triangle indices");
+    }
+    for (const u32 index : indices) {
+        if (index >= vertices.size()) {
+            return makeError(ErrorCode::InvalidData, "generateTangents: index out of range");
+        }
+    }
+
+    std::pmr::vector<Vec3> tangents(vertices.size(), Vec3{}, vertices.get_allocator().resource());
+    std::pmr::vector<f32> handedness(vertices.size(), 0.0f, vertices.get_allocator().resource());
+    for (usize i = 0; i + 2 < indices.size(); i += 3) {
+        const MeshVertex& v0 = vertices[indices[i]];
+        const MeshVertex& v1 = vertices[indices[i + 1]];
+        const MeshVertex& v2 = vertices[indices[i + 2]];
+        const Vec3 e1(v1.position.x - v0.position.x, v1.position.y - v0.position.y,
+                      v1.position.z - v0.position.z);
+        const Vec3 e2(v2.position.x - v0.position.x, v2.position.y - v0.position.y,
+                      v2.position.z - v0.position.z);
+        const f32 duv1x = v1.uv.x - v0.uv.x;
+        const f32 duv1y = v1.uv.y - v0.uv.y;
+        const f32 duv2x = v2.uv.x - v0.uv.x;
+        const f32 duv2y = v2.uv.y - v0.uv.y;
+        const f32 det = duv1x * duv2y - duv2x * duv1y;
+        if (std::abs(det) < 1e-12f) {
+            continue;  // degenerate UV triangle
+        }
+        const f32 invDet = 1.0f / det;
+        const Vec3 tangent((e1.x * duv2y - e2.x * duv1y) * invDet, (e1.y * duv2y - e2.y * duv1y) * invDet,
+                           (e1.z * duv2y - e2.z * duv1y) * invDet);
+        const Vec3 bitangent((e2.x * duv1x - e1.x * duv2x) * invDet, (e2.y * duv1x - e1.y * duv2x) * invDet,
+                             (e2.z * duv1x - e1.z * duv2x) * invDet);
+        for (usize j = 0; j < 3; ++j) {
+            const u32 vi = indices[i + j];
+            const Vec3& n = vertices[vi].normal;
+            tangents[vi] =
+                Vec3(tangents[vi].x + tangent.x, tangents[vi].y + tangent.y, tangents[vi].z + tangent.z);
+            handedness[vi] += dot(cross(n, tangent), bitangent);
+        }
+    }
+
+    for (usize i = 0; i < vertices.size(); ++i) {
+        Vec3 n = vertices[i].normal;
+        const f32 nLen = length(n);
+        n = nLen > 1e-8f ? Vec3(n.x / nLen, n.y / nLen, n.z / nLen) : Vec3(0.0f, 1.0f, 0.0f);
+        Vec3 t = tangents[i];
+        const f32 proj = dot(n, t);
+        t = Vec3(t.x - n.x * proj, t.y - n.y * proj, t.z - n.z * proj);
+        if (length(t) < 1e-8f) {
+            // No usable UV derivative: pick any unit direction perpendicular to the normal.
+            t = std::abs(n.y) < 0.9f ? cross(Vec3(0.0f, 1.0f, 0.0f), n) : cross(Vec3(0.0f, 0.0f, 1.0f), n);
+        }
+        t = normalize(t);
+        const f32 w = handedness[i] >= 0.0f ? 1.0f : -1.0f;
+        vertices[i].tangent = Vec4(t.x, t.y, t.z, w);
+        // Keep the stored normal consistent with the orthonormalized tangent basis.
+        vertices[i].normal = n;
+    }
+    return {};
 }
 
 Result<MeshAsset> decodeMesh(std::span<const u8> bytes, std::pmr::memory_resource& resource) {
@@ -271,10 +334,11 @@ Result<MeshAsset> decodeMesh(std::span<const u8> bytes, std::pmr::memory_resourc
         auto n = r.vec3();
         auto u = r.f32v();
         auto v = r.f32v();
-        if (!p || !n || !u || !v) {
+        auto t = r.vec4();
+        if (!p || !n || !u || !v || !t) {
             return makeError(ErrorCode::InvalidData, "truncated mesh vertices");
         }
-        mesh.vertices[i] = MeshVertex{p.value(), n.value(), Vec2(u.value(), v.value())};
+        mesh.vertices[i] = MeshVertex{p.value(), n.value(), Vec2(u.value(), v.value()), t.value()};
     }
     mesh.indices.resize(indexCount);
     for (u32 i = 0; i < indexCount; ++i) {
@@ -391,7 +455,8 @@ Result<BinaryBlob> encodeMaterial(const MaterialAsset& material) {
         return makeError(ErrorCode::InvalidArgument, "invalid alpha mode");
     }
     if (!std::isfinite(material.metallicFactor) || !std::isfinite(material.roughnessFactor) ||
-        !std::isfinite(material.alphaCutoff)) {
+        !std::isfinite(material.alphaCutoff) || !std::isfinite(material.normalScale) ||
+        !std::isfinite(material.occlusionStrength)) {
         return makeError(ErrorCode::InvalidArgument, "material contains non-finite values");
     }
     BinaryBlob blob;
@@ -404,8 +469,11 @@ Result<BinaryBlob> encodeMaterial(const MaterialAsset& material) {
     w.f32v(material.roughnessFactor);
     w.u64v(material.metallicRoughnessTexture);
     w.u64v(material.normalTexture);
+    w.f32v(material.normalScale);
     w.vec3(material.emissiveFactor);
     w.u64v(material.emissiveTexture);
+    w.u64v(material.occlusionTexture);
+    w.f32v(material.occlusionStrength);
     w.u8v(static_cast<u8>(material.alphaMode));
     w.f32v(material.alphaCutoff);
     w.u8v(material.doubleSided ? 1u : 0u);
@@ -426,13 +494,17 @@ Result<MaterialAsset> decodeMaterial(std::span<const u8> bytes) {
     auto roughness = r.f32v();
     auto mrTex = r.u64v();
     auto normalTex = r.u64v();
+    auto normalScale = r.f32v();
     auto emissive = r.vec3();
     auto emissiveTex = r.u64v();
+    auto occlusionTex = r.u64v();
+    auto occlusionStrength = r.f32v();
     auto alphaMode = r.u8v();
     auto alphaCutoff = r.f32v();
     auto doubleSided = r.u8v();
-    if (!baseColor || !baseTex || !metallic || !roughness || !mrTex || !normalTex || !emissive ||
-        !emissiveTex || !alphaMode || !alphaCutoff || !doubleSided) {
+    if (!baseColor || !baseTex || !metallic || !roughness || !mrTex || !normalTex || !normalScale ||
+        !emissive || !emissiveTex || !occlusionTex || !occlusionStrength || !alphaMode || !alphaCutoff ||
+        !doubleSided) {
         return makeError(ErrorCode::InvalidData, "truncated material asset");
     }
     if (alphaMode.value() > static_cast<u8>(AlphaMode::Blend)) {
@@ -444,8 +516,11 @@ Result<MaterialAsset> decodeMaterial(std::span<const u8> bytes) {
     m.roughnessFactor = roughness.value();
     m.metallicRoughnessTexture = mrTex.value();
     m.normalTexture = normalTex.value();
+    m.normalScale = normalScale.value();
     m.emissiveFactor = emissive.value();
     m.emissiveTexture = emissiveTex.value();
+    m.occlusionTexture = occlusionTex.value();
+    m.occlusionStrength = occlusionStrength.value();
     m.alphaMode = static_cast<AlphaMode>(alphaMode.value());
     m.alphaCutoff = alphaCutoff.value();
     m.doubleSided = doubleSided.value() != 0;

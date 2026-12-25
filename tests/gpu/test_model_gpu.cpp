@@ -102,7 +102,7 @@ TEST_CASE("imported gltf model renders a textured pixel") {
     pipelineDesc.depthWrite = true;
     pipelineDesc.depthCompare = CompareOp::GreaterEqual;
     pipelineDesc.pushConstantBytes = sizeof(MeshPushConstants);
-    setupVertexLayout(pipelineDesc);
+    setupVertexLayout(pipelineDesc, /*includeTangent=*/false);  // samples/cube mesh.slang has no TANGENT0
     const PipelineHandle pipeline = require(device.createGraphicsPipeline(pipelineDesc));
 
     constexpr usize kBytes = static_cast<usize>(kSize) * kSize * 4;

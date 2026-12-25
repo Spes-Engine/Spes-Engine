@@ -12,7 +12,7 @@ floats, and return `Result` errors instead of asserting or reading out of bounds
 
 All four formats are **little-endian**, **versioned**, pointer-free, and **deterministic** (the same
 input writes identical bytes). Each starts with a 4-byte ASCII magic read as a little-endian `u32`
-followed by `u32 version = kAssetFormatVersion (1)`. Floats are IEEE-754 `f32`; `Vec2`/`Vec3`/`Vec4`
+followed by `u32 version = kAssetFormatVersion (2)`. Floats are IEEE-754 `f32`; `Vec2`/`Vec3`/`Vec4`
 are consecutive `f32` fields; `AssetId` is `u64`; `ContentId` is 32 bytes (lowercase hex in the
 manifest). `0` in an `AssetId` texture field means "no texture".
 
@@ -28,14 +28,14 @@ manifest). `0` in an `AssetId` texture field means "no texture".
 | Offset | Field | Type | Meaning |
 |---|---|---|---|
 | 0 | magic | u32 | `SPEM` |
-| 4 | version | u32 | 1 |
-| 8 | vertexLayout | u32 | `kVertexLayoutPosition \| kVertexLayoutNormal \| kVertexLayoutUv0` = `0x7` |
+| 4 | version | u32 | 2 |
+| 8 | vertexLayout | u32 | `kVertexLayoutPosition \| kVertexLayoutNormal \| kVertexLayoutUv0 \| kVertexLayoutTangent` = `0xF`; any other value is rejected |
 | 12 | vertexCount | u32 | 1 .. 5,000,000 |
 | 16 | indexCount | u32 | 1 .. 15,000,000 (multiple of 3, indices are `u32`) |
 | 20 | bounds.min | Vec3 | bounding box minimum |
 | 32 | bounds.max | Vec3 | bounding box maximum |
-| 44 | vertices | `vertexCount` × 32 bytes | interleaved `{position Vec3, normal Vec3, uv Vec2}` (same layout as `render::Vertex`) |
-| 44 + 32·vertexCount | indices | `indexCount` × u32 | each `< vertexCount` |
+| 44 | vertices | `vertexCount` × 48 bytes | interleaved `{position Vec3, normal Vec3, uv Vec2, tangent Vec4}` (same layout as `render::Vertex`; `tangent.w` is +1 or -1) |
+| 44 + 48·vertexCount | indices | `indexCount` × u32 | each `< vertexCount` |
 
 No trailing bytes are allowed. A mesh asset represents **one triangle primitive**.
 
@@ -44,7 +44,7 @@ No trailing bytes are allowed. A mesh asset represents **one triangle primitive*
 | Offset | Field | Type | Meaning |
 |---|---|---|---|
 | 0 | magic | u32 | `SPEX` |
-| 4 | version | u32 | 1 |
+| 4 | version | u32 | 2 |
 | 8 | format | u32 | `0 = RGBA8Unorm` (linear), `1 = RGBA8Srgb` |
 | 12 | mipCount | u32 | 1 .. 16 |
 | 16 | width | u32 | mip 0 width (1 .. 8192) |
@@ -61,27 +61,32 @@ with a box filter by the importer, so the renderer does not generate them.
 | Offset | Field | Type | Meaning |
 |---|---|---|---|
 | 0 | magic | u32 | `SMAT` |
-| 4 | version | u32 | 1 |
-| 8 | baseColorFactor | Vec4 | RGBA multiplier |
+| 4 | version | u32 | 2 |
+| 8 | baseColorFactor | Vec4 | linear RGBA multiplier (alpha is not the cutoff) |
 | 24 | baseColorTexture | u64 | texture `AssetId` or 0 |
 | 32 | metallicFactor | f32 | 0 .. 1 |
 | 36 | roughnessFactor | f32 | 0 .. 1 |
-| 40 | metallicRoughnessTexture | u64 | texture `AssetId` or 0 |
-| 48 | normalTexture | u64 | texture `AssetId` or 0 |
-| 56 | emissiveFactor | Vec3 | linear RGB |
-| 68 | emissiveTexture | u64 | texture `AssetId` or 0 |
-| 76 | alphaMode | u8 | `0 = Opaque`, `1 = Mask`, `2 = Blend` |
-| 77 | alphaCutoff | f32 | cutoff for `Mask` |
-| 81 | doubleSided | u8 | 0 or 1 |
+| 40 | metallicRoughnessTexture | u64 | texture `AssetId` or 0; G = roughness, B = metallic |
+| 48 | normalTexture | u64 | texture `AssetId` or 0 (tangent-space) |
+| 56 | normalScale | f32 | normal map scale |
+| 60 | emissiveFactor | Vec3 | linear RGB |
+| 72 | emissiveTexture | u64 | texture `AssetId` or 0 |
+| 80 | occlusionTexture | u64 | texture `AssetId` or 0; R = occlusion |
+| 88 | occlusionStrength | f32 | 0 .. 1 |
+| 92 | alphaMode | u8 | `0 = Opaque`, `1 = Mask`, `2 = Blend` |
+| 93 | alphaCutoff | f32 | cutoff for `Mask` |
+| 97 | doubleSided | u8 | 0 or 1 |
 
-v0.8.0 only renders base color (Lambert, as in v0.7.0); the remaining PBR data is stored for Phase D.
+The record is 98 bytes. v0.9.0 renders the full metallic-roughness model (see `docs/rendering.md`). `Mask`
+materials are alpha-tested against `alphaCutoff`. `Blend` is stored as 2 and rendered as opaque, with a logged
+warning at import.
 
 ### Model (`SPML`)
 
 | Offset | Field | Type | Meaning |
 |---|---|---|---|
 | 0 | magic | u32 | `SPML` |
-| 4 | version | u32 | 1 |
+| 4 | version | u32 | 2 |
 | 8 | instanceCount | u32 | 0 .. 100,000 |
 | 12 | bounds.min | Vec3 | world-space bounding box minimum |
 | 24 | bounds.max | Vec3 | world-space bounding box maximum |
@@ -92,11 +97,15 @@ Each instance record is `{mesh u64, material u64, world[16] f32}` where `world` 
 
 ### Compatibility policy
 
-`kAssetFormatVersion` bumps on **any** layout change (new field, different order, different width).
-Readers reject versions newer than the version they know (`ErrorCode::Unsupported`) and reject unknown
-vertex-layout flags. Older versions are not silently reinterpreted; a converter must be added if
-backward compatibility is ever needed. Writers are deterministic so a change of version, layout, or
-importer logic is always visible in the content hashes.
+`kAssetFormatVersion` bumps on **any** layout change (new field, different order, different width). The
+readers accept exactly the current version: older and newer versions both return `ErrorCode::Unsupported`,
+and unknown vertex-layout flags are rejected. Older versions are never reinterpreted; a converter must be
+added if backward compatibility is ever needed.
+
+v0.9.0 bumps all four formats to version 2 (the mesh gains tangents, the material gains occlusion, normal
+scale and the alpha cutoff). The glTF importer's `kImporterVersion` is bumped to 2 as well, so cached
+imports from version 1 fail the cache check and re-import automatically. Writers are deterministic, so a
+change of version, layout, or importer logic is always visible in the content hashes.
 
 ## Database layout
 
@@ -164,14 +173,15 @@ engine's conventions, so no axis or winding conversion is needed.
 
 ### glTF support matrix
 
-| Feature | v0.8.0 |
+| Feature | v0.9.0 |
 |---|---|
 | `.gltf` (external files, base64 data URIs) and `.glb` | Yes |
 | TRS and matrix node transforms, flattened hierarchy | Yes |
 | Triangle primitives, `POSITION`, `NORMAL`, `TEXCOORD_0` | Yes |
 | u8/u16/u32 or absent indices | Yes |
 | Missing normals / UVs | Flat per-triangle normals / zero UVs |
-| `pbrMetallicRoughness` factors and textures, normal, occlusion, emissive, `alphaMode`, `doubleSided` | Imported and stored (only base color rendered in v0.8.0) |
+| `pbrMetallicRoughness` factors and textures, normal, occlusion, emissive, `alphaMode`, `doubleSided` | Imported and rendered; `BLEND` renders as opaque with a warning |
+| `TANGENT` | Read when present; otherwise generated from positions, normals and UVs (`generateTangents`); meshes without UVs get a fallback tangent |
 | PNG / JPEG images, sRGB vs linear, precomputed mip chain | Yes |
 | Shared images imported once | Yes |
 | Sparse accessors, Draco, meshopt, `extensionsRequired`, non-triangle primitives | Rejected with an error |

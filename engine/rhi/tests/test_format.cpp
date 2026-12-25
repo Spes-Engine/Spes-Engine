@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <ostream>
 #include <string_view>
 
 #include "spes/rhi/types.h"

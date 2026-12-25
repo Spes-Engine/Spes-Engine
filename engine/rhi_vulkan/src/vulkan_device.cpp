@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <memory_resource>
@@ -249,8 +250,10 @@ StateInfo stateInfo(ResourceState state) {
 VulkanDevice::VulkanDevice()
     : m_resource(defaultAllocator()), m_buffers(&m_resource), m_textures(&m_resource),
       m_samplers(&m_resource), m_shaders(&m_resource), m_pipelines(&m_resource),
-      m_freeTextureSlots(&m_resource), m_freeSamplerSlots(&m_resource), m_pendingTextureSlots(&m_resource),
-      m_pendingSamplerSlots(&m_resource) {}
+      m_freeTextureSlots(&m_resource), m_freeCubeSlots(&m_resource), m_freeSamplerSlots(&m_resource),
+      m_freeBufferSlots(&m_resource), m_subviews(&m_resource), m_pendingTextureSlots(&m_resource),
+      m_pendingCubeSlots(&m_resource), m_pendingSamplerSlots(&m_resource), m_pendingBufferSlots(&m_resource) {
+}
 
 Result<std::unique_ptr<VulkanDevice>> VulkanDevice::create(const VulkanDeviceDesc& desc) {
     std::unique_ptr<VulkanDevice> device(new VulkanDevice());
@@ -380,7 +383,9 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
             features12.descriptorBindingPartiallyBound == VK_FALSE ||
             features12.descriptorBindingUpdateUnusedWhilePending == VK_FALSE ||
             features12.descriptorBindingSampledImageUpdateAfterBind == VK_FALSE ||
-            features12.shaderSampledImageArrayNonUniformIndexing == VK_FALSE) {
+            features12.descriptorBindingStorageBufferUpdateAfterBind == VK_FALSE ||
+            features12.shaderSampledImageArrayNonUniformIndexing == VK_FALSE ||
+            features12.shaderStorageBufferArrayNonUniformIndexing == VK_FALSE) {
             continue;
         }
 
@@ -439,7 +444,9 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
     enabled12.descriptorBindingPartiallyBound = VK_TRUE;
     enabled12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
     enabled12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+    enabled12.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
     enabled12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+    enabled12.shaderStorageBufferArrayNonUniformIndexing = VK_TRUE;
     VkPhysicalDeviceVulkan11Features enabled11 =
         makeInfo<VkPhysicalDeviceVulkan11Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES);
     enabled11.shaderDrawParameters = VK_TRUE;
@@ -524,48 +531,50 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
 }
 
 Result<void> VulkanDevice::initializeBindless() {
-    // Set 0 holds unsized arrays of sampled images (binding 0) and samplers (binding 1). Bindings are
-    // partially bound and update-after-bind so individual slots can be written without touching others.
-    VkDescriptorSetLayoutBinding bindings[2]{};
-    bindings[0].binding = 0;
-    bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    bindings[0].descriptorCount = kBindlessTextureCount;
-    bindings[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    bindings[1].binding = 1;
-    bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
-    bindings[1].descriptorCount = kBindlessSamplerCount;
-    bindings[1].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    // Set 0 holds unsized arrays of 2D sampled images (0), samplers (1), cube sampled images (2),
+    // frame/storage data buffers (3) and material data buffers (4). All bindings are partially bound
+    // and update-after-bind so individual slots can be written without touching others.
+    constexpr u32 kBindingCount = 5;
+    constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutBinding bindings[kBindingCount]{};
+    bindings[0] = {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessTextureCount, kStages, nullptr};
+    bindings[1] = {1, VK_DESCRIPTOR_TYPE_SAMPLER, kBindlessSamplerCount, kStages, nullptr};
+    bindings[2] = {2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessCubeCount, kStages, nullptr};
+    bindings[3] = {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBufferCount, kStages, nullptr};
+    bindings[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBufferCount, kStages, nullptr};
 
     const VkDescriptorBindingFlags flags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
                                            VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
                                            VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
-    VkDescriptorBindingFlags bindingFlags[2] = {flags, flags};
+    VkDescriptorBindingFlags bindingFlags[kBindingCount];
+    for (u32 i = 0; i < kBindingCount; ++i) {
+        bindingFlags[i] = flags;
+    }
     VkDescriptorSetLayoutBindingFlagsCreateInfo bindingFlagsInfo =
         makeInfo<VkDescriptorSetLayoutBindingFlagsCreateInfo>(
             VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO);
-    bindingFlagsInfo.bindingCount = 2;
+    bindingFlagsInfo.bindingCount = kBindingCount;
     bindingFlagsInfo.pBindingFlags = bindingFlags;
 
     VkDescriptorSetLayoutCreateInfo layoutInfo =
         makeInfo<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
     layoutInfo.pNext = &bindingFlagsInfo;
-    layoutInfo.bindingCount = 2;
+    layoutInfo.bindingCount = kBindingCount;
     layoutInfo.pBindings = bindings;
     layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
     if (vkCreateDescriptorSetLayout(m_device, &layoutInfo, nullptr, &m_bindlessLayout) != VK_SUCCESS) {
         return makeError(ErrorCode::OutOfMemory, "vkCreateDescriptorSetLayout failed");
     }
 
-    VkDescriptorPoolSize poolSizes[2]{};
-    poolSizes[0].type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    poolSizes[0].descriptorCount = kBindlessTextureCount;
-    poolSizes[1].type = VK_DESCRIPTOR_TYPE_SAMPLER;
-    poolSizes[1].descriptorCount = kBindlessSamplerCount;
+    VkDescriptorPoolSize poolSizes[3]{};
+    poolSizes[0] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessTextureCount + kBindlessCubeCount};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_SAMPLER, kBindlessSamplerCount};
+    poolSizes[2] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2u * kBindlessBufferCount};
     VkDescriptorPoolCreateInfo poolInfo =
         makeInfo<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
     poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
     poolInfo.maxSets = 1;
-    poolInfo.poolSizeCount = 2;
+    poolInfo.poolSizeCount = 3;
     poolInfo.pPoolSizes = poolSizes;
     if (vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_bindlessPool) != VK_SUCCESS) {
         return makeError(ErrorCode::OutOfMemory, "vkCreateDescriptorPool failed");
@@ -622,6 +631,10 @@ VulkanDevice::~VulkanDevice() {
     }
     m_swapchains.forEach(
         [this](SwapchainHandle, SwapchainRecord& record) { destroySwapchainRecord(record); });
+    for (const SubresourceView& view : m_subviews) {
+        vkDestroyImageView(m_device, view.view, nullptr);
+    }
+    m_subviews.clear();
     m_buffers.forEach([this](BufferHandle, BufferRecord& record) { destroyBufferRecord(record); });
     m_textures.forEach([this](TextureHandle, TextureRecord& record) { destroyTextureRecord(record); });
     m_samplers.forEach([this](SamplerHandle, SamplerRecord& record) {
@@ -678,6 +691,9 @@ void VulkanDevice::destroyNow(const PendingDeletion& deletion) {
     if (deletion.view != VK_NULL_HANDLE) {
         vkDestroyImageView(m_device, deletion.view, nullptr);
     }
+    for (VkImageView view : deletion.extraViews) {
+        vkDestroyImageView(m_device, view, nullptr);
+    }
     if (deletion.image != VK_NULL_HANDLE) {
         vmaDestroyImage(m_allocator, deletion.image, deletion.imageAllocation);
     }
@@ -728,7 +744,9 @@ void VulkanDevice::flushDeletions() {
         pending.resize(count);
     };
     releaseSlots(m_pendingTextureSlots, m_freeTextureSlots);
+    releaseSlots(m_pendingCubeSlots, m_freeCubeSlots);
     releaseSlots(m_pendingSamplerSlots, m_freeSamplerSlots);
+    releaseSlots(m_pendingBufferSlots, m_freeBufferSlots);
 }
 
 void VulkanDevice::setDebugName(VkObjectType type, u64 handle, const char* name) {
@@ -783,6 +801,32 @@ Result<BufferHandle> VulkanDevice::createBuffer(const BufferDesc& desc) {
     record.usage = desc.usage;
     record.memory = desc.memory;
     record.mapped = desc.memory == MemoryType::GpuOnly ? nullptr : resultInfo.pMappedData;
+    if (hasFlag(desc.usage, BufferUsage::Storage)) {
+        const u32 slot =
+            acquireBindlessSlot(m_freeBufferSlots, m_bindlessBufferAllocations, kBindlessBufferCount);
+        if (slot == kInvalidBindlessIndex) {
+            vmaDestroyBuffer(m_allocator, record.buffer, record.allocation);
+            return makeError(ErrorCode::OutOfRange, "bindless storage buffer array is full");
+        }
+        record.bindlessIndex = slot;
+        VkDescriptorBufferInfo descriptorBuffer{};
+        descriptorBuffer.buffer = record.buffer;
+        descriptorBuffer.offset = 0;
+        descriptorBuffer.range = VK_WHOLE_SIZE;
+        // The same slot is bound at binding 3 (frame constants) and 4 (materials). A shader reads
+        // only the binding that matches its data; both arrays share the same slot allocation.
+        VkWriteDescriptorSet writes[2]{};
+        for (u32 i = 0; i < 2; ++i) {
+            writes[i] = makeInfo<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+            writes[i].dstSet = m_bindlessSet;
+            writes[i].dstBinding = 3u + i;
+            writes[i].dstArrayElement = slot;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].pBufferInfo = &descriptorBuffer;
+        }
+        vkUpdateDescriptorSets(m_device, 2, writes, 0, nullptr);
+    }
     setDebugName(VK_OBJECT_TYPE_BUFFER, reinterpret_cast<u64>(record.buffer), desc.debugName);
     return m_buffers.add(record);
 }
@@ -794,10 +838,12 @@ void VulkanDevice::destroyBufferRecord(BufferRecord& record) {
 
 void VulkanDevice::destroyBuffer(BufferHandle buffer) {
     if (const BufferRecord* record = m_buffers.get(buffer); record != nullptr) {
-        PendingDeletion deletion;
+        PendingDeletion deletion(&m_resource);
         deletion.buffer = record->buffer;
         deletion.bufferAllocation = record->allocation;
+        const u32 slot = record->bindlessIndex;
         m_buffers.remove(buffer);
+        releaseBindlessSlot(m_freeBufferSlots, m_pendingBufferSlots, slot);
         retire(deletion);
     }
 }
@@ -836,6 +882,13 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc& desc) {
     if (desc.mipLevels == 0 || desc.mipLevels > maxMips) {
         return makeError(ErrorCode::InvalidArgument, "mipLevels must be between 1 and fullMipLevels()");
     }
+    if (desc.cube && (desc.width != desc.height || (desc.arrayLayers != 1 && desc.arrayLayers != 6))) {
+        return makeError(ErrorCode::InvalidArgument, "cube textures must be square with 1 or 6 arrayLayers");
+    }
+    const u32 arrayLayers = desc.cube ? 6u : desc.arrayLayers;
+    if (arrayLayers == 0 || arrayLayers > 2048u) {
+        return makeError(ErrorCode::InvalidArgument, "arrayLayers must be between 1 and 2048");
+    }
     const bool depth = isDepthFormat(desc.format);
     if (depth && hasFlag(desc.usage, TextureUsage::RenderTarget)) {
         return makeError(ErrorCode::InvalidArgument, "depth formats cannot be used as color render targets");
@@ -850,7 +903,8 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc& desc) {
     imageInfo.format = toVkFormat(desc.format);
     imageInfo.extent = {desc.width, desc.height, 1};
     imageInfo.mipLevels = desc.mipLevels;
-    imageInfo.arrayLayers = 1;
+    imageInfo.arrayLayers = arrayLayers;
+    imageInfo.flags = desc.cube ? static_cast<VkImageCreateFlags>(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) : 0u;
     imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
     imageInfo.usage = toVkImageUsage(desc.usage);
@@ -872,6 +926,8 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc& desc) {
     record.width = desc.width;
     record.height = desc.height;
     record.mipLevels = desc.mipLevels;
+    record.arrayLayers = arrayLayers;
+    record.cube = desc.cube;
     record.format = desc.format;
     record.usage = desc.usage;
     record.aspect = depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
@@ -882,28 +938,38 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc& desc) {
         VkImageViewCreateInfo viewInfo =
             makeInfo<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
         viewInfo.image = record.image;
-        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.viewType = desc.cube
+                                ? VK_IMAGE_VIEW_TYPE_CUBE
+                                : (arrayLayers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D);
         viewInfo.format = imageInfo.format;
-        viewInfo.subresourceRange = {record.aspect, 0, desc.mipLevels, 0, 1};
+        viewInfo.subresourceRange = {record.aspect, 0, desc.mipLevels, 0, arrayLayers};
         if (vkCreateImageView(m_device, &viewInfo, nullptr, &record.view) != VK_SUCCESS) {
             vmaDestroyImage(m_allocator, record.image, record.allocation);
             return makeError(ErrorCode::OutOfMemory, "vkCreateImageView failed");
         }
     }
     if (hasFlag(desc.usage, TextureUsage::Sampled)) {
-        const u32 slot =
-            acquireBindlessSlot(m_freeTextureSlots, m_bindlessAllocations, kBindlessTextureCount);
+        // Cube maps occupy the cube bindless binding; everything else uses the 2D array binding.
+        std::pmr::vector<u32>& freeSlots = desc.cube ? m_freeCubeSlots : m_freeTextureSlots;
+        u32& highWater = desc.cube ? m_bindlessCubeAllocations : m_bindlessAllocations;
+        const u32 capacity = desc.cube ? kBindlessCubeCount : kBindlessTextureCount;
+        const u32 slot = acquireBindlessSlot(freeSlots, highWater, capacity);
         if (slot == kInvalidBindlessIndex) {
             destroyTextureRecord(record);
-            return makeError(ErrorCode::OutOfRange, "bindless texture array is full");
+            return makeError(ErrorCode::OutOfRange, desc.cube ? "bindless cube texture array is full"
+                                                              : "bindless texture array is full");
         }
-        record.bindlessIndex = slot;
+        if (desc.cube) {
+            record.cubeBindlessIndex = slot;
+        } else {
+            record.bindlessIndex = slot;
+        }
         VkDescriptorImageInfo textureImageInfo{};
         textureImageInfo.imageView = record.view;
         textureImageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         VkWriteDescriptorSet write = makeInfo<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
         write.dstSet = m_bindlessSet;
-        write.dstBinding = 0;
+        write.dstBinding = desc.cube ? 2u : 0u;
         write.dstArrayElement = slot;
         write.descriptorCount = 1;
         write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -931,13 +997,23 @@ void VulkanDevice::destroyTexture(TextureHandle texture) {
                           "ignoring destroyTexture() on a swapchain backbuffer (the swapchain owns it)");
             return;
         }
-        PendingDeletion deletion;
+        PendingDeletion deletion(&m_resource);
         deletion.image = record->image;
         deletion.view = record->view;
         deletion.imageAllocation = record->allocation;
+        for (const SubresourceView& subview : m_subviews) {
+            if (subview.texture == texture && subview.view != record->view) {
+                deletion.extraViews.push_back(subview.view);
+            }
+        }
+        m_subviews.erase(std::remove_if(m_subviews.begin(), m_subviews.end(),
+                                        [texture](const SubresourceView& v) { return v.texture == texture; }),
+                         m_subviews.end());
         const u32 slot = record->bindlessIndex;
+        const u32 cubeSlot = record->cubeBindlessIndex;
         m_textures.remove(texture);
         releaseBindlessSlot(m_freeTextureSlots, m_pendingTextureSlots, slot);
+        releaseBindlessSlot(m_freeCubeSlots, m_pendingCubeSlots, cubeSlot);
         retire(deletion);
     }
 }
@@ -1013,7 +1089,7 @@ void VulkanDevice::destroySampler(SamplerHandle sampler) {
         const u32 slot = record->bindlessIndex;
         m_samplers.remove(sampler);
         releaseBindlessSlot(m_freeSamplerSlots, m_pendingSamplerSlots, slot);
-        PendingDeletion deletion;
+        PendingDeletion deletion(&m_resource);
         deletion.sampler = native;
         retire(deletion);
     }
@@ -1021,12 +1097,64 @@ void VulkanDevice::destroySampler(SamplerHandle sampler) {
 
 u32 VulkanDevice::bindlessIndex(TextureHandle texture) const {
     const TextureRecord* record = m_textures.get(texture);
-    return record != nullptr ? record->bindlessIndex : kInvalidBindlessIndex;
+    if (record == nullptr) {
+        return kInvalidBindlessIndex;
+    }
+    return record->cube ? record->cubeBindlessIndex : record->bindlessIndex;
 }
 
 u32 VulkanDevice::bindlessIndex(SamplerHandle sampler) const {
     const SamplerRecord* record = m_samplers.get(sampler);
     return record != nullptr ? record->bindlessIndex : kInvalidBindlessIndex;
+}
+
+u32 VulkanDevice::bindlessIndex(BufferHandle buffer) const {
+    const BufferRecord* record = m_buffers.get(buffer);
+    return record != nullptr ? record->bindlessIndex : kInvalidBindlessIndex;
+}
+
+VkImageView VulkanDevice::getImageView(TextureHandle handle, u32 mipLevel, u32 arrayLayer,
+                                       VkImageViewType viewType) {
+    const TextureRecord* record = m_textures.get(handle);
+    if (record == nullptr || mipLevel >= record->mipLevels) {
+        return VK_NULL_HANDLE;
+    }
+    if (viewType == VK_IMAGE_VIEW_TYPE_2D && arrayLayer >= record->arrayLayers) {
+        return VK_NULL_HANDLE;
+    }
+    if (viewType == VK_IMAGE_VIEW_TYPE_CUBE && (!record->cube || arrayLayer != 0 || record->mipLevels <= 1)) {
+        return VK_NULL_HANDLE;
+    }
+    // A whole-resource view (all mips and layers) can reuse the record's primary view when the caller
+    // asks for it explicitly; otherwise cache a view for the requested subresource.
+    for (const SubresourceView& cached : m_subviews) {
+        if (cached.texture == handle && cached.mipLevel == mipLevel && cached.arrayLayer == arrayLayer &&
+            cached.viewType == viewType) {
+            return cached.view;
+        }
+    }
+
+    VkImageViewCreateInfo viewInfo =
+        makeInfo<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+    viewInfo.image = record->image;
+    viewInfo.viewType = viewType;
+    viewInfo.format = toVkFormat(record->format);
+    viewInfo.subresourceRange.aspectMask = record->aspect;
+    viewInfo.subresourceRange.baseMipLevel = mipLevel;
+    viewInfo.subresourceRange.levelCount =
+        (viewType == VK_IMAGE_VIEW_TYPE_CUBE && arrayLayer == 0) ? record->mipLevels - mipLevel : 1;
+    viewInfo.subresourceRange.baseArrayLayer = arrayLayer;
+    viewInfo.subresourceRange.layerCount =
+        viewType == VK_IMAGE_VIEW_TYPE_CUBE
+            ? 6
+            : (viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY ? record->arrayLayers : 1);
+
+    VkImageView view = VK_NULL_HANDLE;
+    if (vkCreateImageView(m_device, &viewInfo, nullptr, &view) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
+    }
+    m_subviews.push_back({handle, mipLevel, arrayLayer, viewType, view});
+    return view;
 }
 
 // ---- Shaders and pipelines -------------------------------------------------------------------------
@@ -1054,7 +1182,7 @@ Result<ShaderHandle> VulkanDevice::createShader(const ShaderDesc& desc) {
 
 void VulkanDevice::destroyShader(ShaderHandle shader) {
     if (const ShaderRecord* record = m_shaders.get(shader); record != nullptr) {
-        PendingDeletion deletion;
+        PendingDeletion deletion(&m_resource);
         deletion.shader = record->module;
         m_shaders.remove(shader);
         retire(deletion);
@@ -1219,7 +1347,7 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
 
 void VulkanDevice::destroyPipeline(PipelineHandle pipeline) {
     if (const PipelineRecord* record = m_pipelines.get(pipeline); record != nullptr) {
-        PendingDeletion deletion;
+        PendingDeletion deletion(&m_resource);
         deletion.pipeline = record->pipeline;
         deletion.pipelineLayout = record->layout;
         m_pipelines.remove(pipeline);

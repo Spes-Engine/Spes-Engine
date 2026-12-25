@@ -118,6 +118,18 @@ void VulkanCommandList::begin() {
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(m_commandBuffer, &beginInfo);
 
+    // Make host writes to mapped Upload buffers (frame constants, materials, texture uploads)
+    // available and visible to every command recorded in this list.
+    VkMemoryBarrier2 hostBarrier = makeInfo<VkMemoryBarrier2>(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2);
+    hostBarrier.srcStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    hostBarrier.srcAccessMask = VK_ACCESS_2_HOST_WRITE_BIT;
+    hostBarrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    hostBarrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+    VkDependencyInfo hostDependency = makeInfo<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
+    hostDependency.memoryBarrierCount = 1;
+    hostDependency.pMemoryBarriers = &hostBarrier;
+    vkCmdPipelineBarrier2(m_commandBuffer, &hostDependency);
+
     m_undo.clear();
     m_hasPipeline = false;
     m_recording = true;
@@ -234,7 +246,7 @@ void VulkanCommandList::transition(TextureHandle texture, ResourceState newState
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = record->image;
-    barrier.subresourceRange = {record->aspect, 0, 1, 0, 1};
+    barrier.subresourceRange = {record->aspect, 0, record->mipLevels, 0, record->arrayLayers};
 
     VkDependencyInfo dependency = makeInfo<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
     dependency.imageMemoryBarrierCount = 1;
@@ -272,7 +284,7 @@ void VulkanCommandList::copyBuffer(BufferHandle source, BufferHandle destination
 }
 
 void VulkanCommandList::copyBufferToTexture(BufferHandle source, TextureHandle destination, u32 mipLevel,
-                                            usize bufferOffset) {
+                                            usize bufferOffset, u32 arrayLayer) {
     if (!m_recording || m_inRendering) {
         fail("copyBufferToTexture() must be called while recording, outside a render pass");
         return;
@@ -287,8 +299,8 @@ void VulkanCommandList::copyBufferToTexture(BufferHandle source, TextureHandle d
         fail("copyBufferToTexture(): the buffer must be in CopySource and the texture in CopyDest");
         return;
     }
-    if (mipLevel >= dst->mipLevels || (bufferOffset % 4) != 0) {
-        fail("copyBufferToTexture(): invalid mip level or unaligned buffer offset");
+    if (mipLevel >= dst->mipLevels || arrayLayer >= dst->arrayLayers || (bufferOffset % 4) != 0) {
+        fail("copyBufferToTexture(): invalid mip level, array layer or unaligned buffer offset");
         return;
     }
     const u32 width = std::max(1u, dst->width >> mipLevel);
@@ -300,7 +312,7 @@ void VulkanCommandList::copyBufferToTexture(BufferHandle source, TextureHandle d
     }
     VkBufferImageCopy region{};
     region.bufferOffset = bufferOffset;
-    region.imageSubresource = {dst->aspect, mipLevel, 0, 1};
+    region.imageSubresource = {dst->aspect, mipLevel, arrayLayer, 1};
     region.imageExtent = {width, height, 1};
     vkCmdCopyBufferToImage(m_commandBuffer, src->buffer, dst->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
                            &region);
@@ -376,7 +388,7 @@ void VulkanCommandList::generateMips(TextureHandle texture) {
     barrier.oldLayout = before.layout;
     barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     barrier.image = record->image;
-    barrier.subresourceRange = {record->aspect, 0, 1, 0, 1};
+    barrier.subresourceRange = {record->aspect, 0, 1, 0, record->arrayLayers};
     dependency.imageMemoryBarrierCount = 1;
     dependency.pImageMemoryBarriers = &barrier;
     vkCmdPipelineBarrier2(m_commandBuffer, &dependency);
@@ -391,14 +403,14 @@ void VulkanCommandList::generateMips(TextureHandle texture) {
         barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
         barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.subresourceRange = {record->aspect, level, 1, 0, 1};
+        barrier.subresourceRange = {record->aspect, level, 1, 0, record->arrayLayers};
         vkCmdPipelineBarrier2(m_commandBuffer, &dependency);
 
         VkImageBlit blit{};
-        blit.srcSubresource = {record->aspect, level - 1, 0, 1};
+        blit.srcSubresource = {record->aspect, level - 1, 0, record->arrayLayers};
         blit.srcOffsets[0] = {0, 0, 0};
         blit.srcOffsets[1] = {mipExtent(record->width, level - 1), mipExtent(record->height, level - 1), 1};
-        blit.dstSubresource = {record->aspect, level, 0, 1};
+        blit.dstSubresource = {record->aspect, level, 0, record->arrayLayers};
         blit.dstOffsets[0] = {0, 0, 0};
         blit.dstOffsets[1] = {mipExtent(record->width, level), mipExtent(record->height, level), 1};
         vkCmdBlitImage(m_commandBuffer, record->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, record->image,
@@ -421,7 +433,7 @@ void VulkanCommandList::generateMips(TextureHandle texture) {
     barrier.dstAccessMask = after.access;
     barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     barrier.newLayout = after.layout;
-    barrier.subresourceRange = {record->aspect, 0, record->mipLevels, 0, 1};
+    barrier.subresourceRange = {record->aspect, 0, record->mipLevels, 0, record->arrayLayers};
     vkCmdPipelineBarrier2(m_commandBuffer, &dependency);
 
     m_undo.push_back({true, texture.index, texture.generation, record->state});
@@ -455,6 +467,18 @@ void VulkanCommandList::beginRendering(const RenderPassDesc& pass) {
         return w == width && h == height;
     };
 
+    const auto attachmentView = [this](TextureHandle handle, const TextureRecord* record, u32 mipLevel,
+                                       u32 arrayLayer) -> VkImageView {
+        if (mipLevel >= record->mipLevels || arrayLayer >= record->arrayLayers) {
+            return VK_NULL_HANDLE;
+        }
+        if (mipLevel == 0 && arrayLayer == 0 && record->mipLevels == 1 &&
+            (!record->cube || record->arrayLayers == 1)) {
+            return record->view;
+        }
+        return m_device.getImageView(handle, mipLevel, arrayLayer, VK_IMAGE_VIEW_TYPE_2D);
+    };
+
     for (u32 i = 0; i < pass.colorAttachmentCount; ++i) {
         const ColorAttachment& attachment = pass.colorAttachments[i];
         const TextureRecord* record = m_device.findTexture(attachment.texture);
@@ -463,12 +487,20 @@ void VulkanCommandList::beginRendering(const RenderPassDesc& pass) {
             fail("beginRendering(): a color attachment is invalid or not in the RenderTarget state");
             return;
         }
-        if (!checkSize(record->width, record->height)) {
+        const VkImageView view =
+            attachmentView(attachment.texture, record, attachment.mipLevel, attachment.arrayLayer);
+        if (view == VK_NULL_HANDLE) {
+            fail("beginRendering(): a color attachment refers to a missing mip level or array layer");
+            return;
+        }
+        const u32 mipWidth = std::max(1u, record->width >> attachment.mipLevel);
+        const u32 mipHeight = std::max(1u, record->height >> attachment.mipLevel);
+        if (!checkSize(mipWidth, mipHeight)) {
             fail("beginRendering(): all attachments must have the same size");
             return;
         }
         colors[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        colors[i].imageView = record->view;
+        colors[i].imageView = view;
         colors[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         colors[i].loadOp = toVkLoadOp(attachment.loadOp);
         colors[i].storeOp = toVkStoreOp(attachment.storeOp);

@@ -16,14 +16,16 @@
 namespace spes::assets {
 
 using AssetId = u64;
-constexpr u32 kAssetFormatVersion = 1;
+constexpr u32 kAssetFormatVersion = 2;
 
-// Vertex layout flags stored in the mesh header. Only the interleaved 32-byte
-// {position, normal, uv} layout is supported in v1.
+// Vertex layout flags stored in the mesh header. Only the interleaved 48-byte
+// {position, normal, uv, tangent} layout is supported in v2.
 constexpr u32 kVertexLayoutPosition = 1u << 0u;
 constexpr u32 kVertexLayoutNormal = 1u << 1u;
 constexpr u32 kVertexLayoutUv0 = 1u << 2u;
-constexpr u32 kVertexLayoutCurrent = kVertexLayoutPosition | kVertexLayoutNormal | kVertexLayoutUv0;
+constexpr u32 kVertexLayoutTangent = 1u << 3u;
+constexpr u32 kVertexLayoutCurrent =
+    kVertexLayoutPosition | kVertexLayoutNormal | kVertexLayoutUv0 | kVertexLayoutTangent;
 
 enum class AssetType : u8 { Unknown = 0, Mesh = 1, Texture = 2, Material = 3, Model = 4 };
 
@@ -39,8 +41,9 @@ struct MeshVertex {
     Vec3 position;
     Vec3 normal;
     Vec2 uv;
+    Vec4 tangent;  // xyz = unit tangent along +U, w = handedness (+1 or -1)
 };
-static_assert(sizeof(MeshVertex) == 32, "unexpected mesh vertex size");
+static_assert(sizeof(MeshVertex) == 48, "unexpected mesh vertex size");
 
 struct MeshAsset {
     std::pmr::vector<MeshVertex> vertices;
@@ -72,8 +75,11 @@ struct MaterialAsset {
     f32 roughnessFactor = 1.0f;
     AssetId metallicRoughnessTexture = 0;
     AssetId normalTexture = 0;
+    f32 normalScale = 1.0f;
     Vec3 emissiveFactor{0.0f, 0.0f, 0.0f};
     AssetId emissiveTexture = 0;
+    AssetId occlusionTexture = 0;
+    f32 occlusionStrength = 1.0f;
     AlphaMode alphaMode = AlphaMode::Opaque;
     f32 alphaCutoff = 0.5f;
     bool doubleSided = false;
@@ -102,6 +108,11 @@ Result<BinaryBlob> encodeMesh(const MeshAsset& mesh);
 Result<BinaryBlob> encodeTexture(const TextureAsset& texture);
 Result<BinaryBlob> encodeMaterial(const MaterialAsset& material);
 Result<BinaryBlob> encodeModel(const ModelAsset& model);
+
+// Fills in MeshVertex::tangent for every vertex using the per-triangle UV-derivative method and
+// Gram-Schmidt orthonormalization. Meshes without usable UVs get a fallback tangent perpendicular
+// to the normal with handedness +1.
+Result<void> generateTangents(std::pmr::vector<MeshVertex>& vertices, const std::pmr::vector<u32>& indices);
 
 Result<MeshAsset> decodeMesh(std::span<const u8> bytes, std::pmr::memory_resource& resource);
 Result<TextureAsset> decodeTexture(std::span<const u8> bytes, std::pmr::memory_resource& resource);

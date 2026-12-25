@@ -105,7 +105,7 @@ TEST_CASE("textured cube with reverse-Z depth and overlapping quads render throu
     pipelineDesc.depthWrite = true;
     pipelineDesc.depthCompare = CompareOp::GreaterEqual;
     pipelineDesc.pushConstantBytes = sizeof(MeshPushConstants);
-    setupVertexLayout(pipelineDesc);
+    setupVertexLayout(pipelineDesc, /*includeTangent=*/false);  // samples/cube mesh.slang has no TANGENT0
     const PipelineHandle pipeline = require(device.createGraphicsPipeline(pipelineDesc));
 
     const std::pmr::vector<u8> checkerPixels = createCheckerboardPixels(64, 8, resource);

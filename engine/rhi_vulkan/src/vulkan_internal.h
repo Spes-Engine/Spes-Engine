@@ -4,6 +4,8 @@
 
 #include <atomic>
 #include <memory>
+#include <memory_resource>
+#include <vector>
 
 #include <vk_mem_alloc.h>
 
@@ -42,6 +44,7 @@ struct BufferRecord {
     BufferUsage usage = BufferUsage::None;
     MemoryType memory = MemoryType::GpuOnly;
     void* mapped = nullptr;
+    u32 bindlessIndex = kInvalidBindlessIndex;
     ResourceState state = ResourceState::Undefined;
 };
 
@@ -52,11 +55,14 @@ struct TextureRecord {
     u32 width = 0;
     u32 height = 0;
     u32 mipLevels = 1;
-    u32 bindlessIndex = kInvalidBindlessIndex;
+    u32 arrayLayers = 1;
+    u32 bindlessIndex = kInvalidBindlessIndex;      // 2D/2D-array sampled binding
+    u32 cubeBindlessIndex = kInvalidBindlessIndex;  // cube sampled binding
     Format format = Format::Undefined;
     TextureUsage usage = TextureUsage::None;
     VkImageAspectFlags aspect = 0;
     ResourceState state = ResourceState::Undefined;
+    bool cube = false;
     bool owned = true;  // false for swapchain images, which the swapchain owns
 };
 
@@ -78,7 +84,9 @@ struct PipelineRecord {
 inline constexpr u32 kFramesInFlight = 2;
 inline constexpr u32 kMaxSwapchainImages = 8;
 inline constexpr u32 kBindlessTextureCount = 2048;
+inline constexpr u32 kBindlessCubeCount = 256;
 inline constexpr u32 kBindlessSamplerCount = 64;
+inline constexpr u32 kBindlessBufferCount = 128;
 
 struct SwapchainRecord {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
@@ -110,16 +118,29 @@ struct OpenFrame {
 
 // Native objects whose destruction waits until the GPU can no longer be using them.
 struct PendingDeletion {
+    explicit PendingDeletion(std::pmr::memory_resource* resource = std::pmr::get_default_resource())
+        : extraViews(resource) {}
+
     u64 serial = 0;
     VkBuffer buffer = VK_NULL_HANDLE;
     VmaAllocation bufferAllocation = nullptr;
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
+    std::pmr::vector<VkImageView> extraViews;  // cached per-subresource views of the texture
     VmaAllocation imageAllocation = nullptr;
     VkShaderModule shader = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+};
+
+// On-demand image views for a single mip level / array layer (or a whole cube map).
+struct SubresourceView {
+    TextureHandle texture;
+    u32 mipLevel = 0;
+    u32 arrayLayer = 0;
+    VkImageViewType viewType = VK_IMAGE_VIEW_TYPE_2D;
+    VkImageView view = VK_NULL_HANDLE;
 };
 
 // ---- Translation helpers (vulkan_device.cpp) -------------------------------------------------------
@@ -156,6 +177,9 @@ public:
     void destroySampler(SamplerHandle sampler) override;
     u32 bindlessIndex(TextureHandle texture) const override;
     u32 bindlessIndex(SamplerHandle sampler) const override;
+    u32 bindlessIndex(BufferHandle buffer) const override;
+    // Returns a cached view for one mip/layer of a texture (or a whole cube map for CUBE view types).
+    VkImageView getImageView(TextureHandle handle, u32 mipLevel, u32 arrayLayer, VkImageViewType viewType);
 
     Result<ShaderHandle> createShader(const ShaderDesc& desc) override;
     void destroyShader(ShaderHandle shader) override;
@@ -240,13 +264,20 @@ private:
     HandlePool<PipelineRecord, PipelineHandle> m_pipelines;
     HandlePool<SwapchainRecord, SwapchainHandle> m_swapchains;
 
-    u32 m_bindlessAllocations = 0;  // high-water mark for textures (counts up to capacity)
+    u32 m_bindlessAllocations = 0;      // high-water mark for 2D textures
+    u32 m_bindlessCubeAllocations = 0;  // high-water mark for cube textures
     u32 m_bindlessSamplerAllocations = 0;
+    u32 m_bindlessBufferAllocations = 0;
     std::pmr::vector<u32> m_freeTextureSlots;
+    std::pmr::vector<u32> m_freeCubeSlots;
     std::pmr::vector<u32> m_freeSamplerSlots;
+    std::pmr::vector<u32> m_freeBufferSlots;
+    std::pmr::vector<SubresourceView> m_subviews;  // cached per-subresource image views
     // Bindless slots are returned only once the frames that might read them have finished.
     std::pmr::vector<std::pair<u32, u64>> m_pendingTextureSlots;
+    std::pmr::vector<std::pair<u32, u64>> m_pendingCubeSlots;
     std::pmr::vector<std::pair<u32, u64>> m_pendingSamplerSlots;
+    std::pmr::vector<std::pair<u32, u64>> m_pendingBufferSlots;
 
     FrameSlot m_frames[kFramesInFlight];
     u32 m_frameIndex = 0;
@@ -273,7 +304,7 @@ public:
     void copyBuffer(BufferHandle source, BufferHandle destination, usize sizeBytes, usize sourceOffset,
                     usize destinationOffset) override;
     void copyBufferToTexture(BufferHandle source, TextureHandle destination, u32 mipLevel = 0,
-                             usize bufferOffset = 0) override;
+                             usize bufferOffset = 0, u32 arrayLayer = 0) override;
     void copyTextureToBuffer(TextureHandle source, BufferHandle destination) override;
     void generateMips(TextureHandle texture) override;
 

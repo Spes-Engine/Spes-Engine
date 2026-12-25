@@ -133,7 +133,9 @@ struct BufferDesc {
 struct TextureDesc {
     u32 width = 1;
     u32 height = 1;
-    u32 mipLevels = 1;  // 1 = no mipmaps; fullMipLevels(width, height) generates a full chain
+    u32 mipLevels = 1;    // 1 = no mipmaps; fullMipLevels(width, height) generates a full chain
+    u32 arrayLayers = 1;  // 6 when `cube` is true (one layer per cube face: +X, -X, +Y, -Y, +Z, -Z)
+    bool cube = false;    // cube-compatible image, sampled through the cube bindless array
     Format format = Format::Undefined;
     TextureUsage usage = TextureUsage::None;
     const char* debugName = nullptr;
@@ -145,6 +147,8 @@ u32 fullMipLevels(u32 width, u32 height);
 enum class Filter : u8 { Nearest, Linear };
 enum class AddressMode : u8 { Repeat, MirroredRepeat, ClampToEdge };
 
+// `minFilter = Linear` enables trilinear filtering (linear mipmap filtering is always used).
+// Samplers are unsized/bindless so shaders can call SampleLevel() with explicit LOD control.
 struct SamplerDesc {
     Filter minFilter = Filter::Linear;
     Filter magFilter = Filter::Linear;
@@ -278,6 +282,8 @@ struct ColorAttachment {
     LoadOp loadOp = LoadOp::Clear;
     StoreOp storeOp = StoreOp::Store;
     f32 clearValue[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    u32 mipLevel = 0;    // render to one mip level...
+    u32 arrayLayer = 0;  // ...and one array layer (cube face)
 };
 
 struct DepthAttachment {

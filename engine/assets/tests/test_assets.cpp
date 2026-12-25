@@ -41,10 +41,11 @@ TEST_CASE("asset formats round trip and reject bad data") {
     std::pmr::unsynchronized_pool_resource pool;
 
     MeshAsset mesh(&pool);
-    mesh.vertices.push_back({Vec3(0, 0, 0), Vec3(0, 1, 0), Vec2(0, 0)});
-    mesh.vertices.push_back({Vec3(1, 0, 0), Vec3(0, 1, 0), Vec2(1, 0)});
-    mesh.vertices.push_back({Vec3(0, 0, 1), Vec3(0, 1, 0), Vec2(0, 1)});
+    mesh.vertices.push_back({Vec3(0, 0, 0), Vec3(0, 1, 0), Vec2(0, 0), Vec4(1, 0, 0, 1)});
+    mesh.vertices.push_back({Vec3(1, 0, 0), Vec3(0, 1, 0), Vec2(1, 0), Vec4(1, 0, 0, 1)});
+    mesh.vertices.push_back({Vec3(0, 0, 1), Vec3(0, 1, 0), Vec2(0, 1), Vec4(1, 0, 0, 1)});
     mesh.indices = {0, 1, 2};
+    REQUIRE(generateTangents(mesh.vertices, mesh.indices));
     mesh.bounds.min = Vec3(0, 0, 0);
     mesh.bounds.max = Vec3(1, 0, 1);
     auto meshBytes = encodeMesh(mesh);
@@ -91,6 +92,9 @@ TEST_CASE("asset formats round trip and reject bad data") {
     MaterialAsset mat;
     mat.baseColorFactor = Vec4(1, 0.5f, 0.25f, 1);
     mat.baseColorTexture = 42;
+    mat.occlusionTexture = 77;
+    mat.occlusionStrength = 0.75f;
+    mat.normalScale = 0.8f;
     auto matBytes = encodeMaterial(mat);
     REQUIRE(matBytes);
     auto matDecoded =
@@ -98,6 +102,12 @@ TEST_CASE("asset formats round trip and reject bad data") {
     REQUIRE(matDecoded);
     CHECK(matDecoded.value().baseColorTexture == 42);
     CHECK(matDecoded.value().baseColorFactor.y == doctest::Approx(0.5f));
+    CHECK(matDecoded.value().occlusionTexture == 77);
+    CHECK(matDecoded.value().occlusionStrength == doctest::Approx(0.75f));
+    CHECK(matDecoded.value().normalScale == doctest::Approx(0.8f));
+    std::pmr::vector<u8> corrupted = matBytes.value().bytes;
+    corrupted[4] ^= 0xffu;  // corrupt the format version field
+    CHECK_FALSE(decodeMaterial(std::span<const u8>(corrupted.data(), corrupted.size())));
 
     ModelAsset model(&pool);
     ModelInstance inst{};
@@ -113,6 +123,35 @@ TEST_CASE("asset formats round trip and reject bad data") {
     REQUIRE(modelDecoded);
     CHECK(modelDecoded.value().instances.size() == 1);
     CHECK(modelDecoded.value().instances[0].world[12] == doctest::Approx(3.0f));
+}
+
+TEST_CASE("generateTangents derives tangent direction and handedness from UVs") {
+    std::pmr::unsynchronized_pool_resource pool;
+    MeshAsset quad(&pool);
+    // XZ quad, +Y normal, U along +X, V along -Z (mirrored handedness).
+    quad.vertices.push_back({Vec3(0, 0, 1), Vec3(0, 1, 0), Vec2(0, 1), Vec4(0, 0, 0, 1)});
+    quad.vertices.push_back({Vec3(1, 0, 1), Vec3(0, 1, 0), Vec2(1, 1), Vec4(0, 0, 0, 1)});
+    quad.vertices.push_back({Vec3(1, 0, 0), Vec3(0, 1, 0), Vec2(1, 0), Vec4(0, 0, 0, 1)});
+    quad.vertices.push_back({Vec3(0, 0, 0), Vec3(0, 1, 0), Vec2(0, 0), Vec4(0, 0, 0, 1)});
+    quad.indices = {0, 1, 2, 0, 2, 3};
+    REQUIRE(generateTangents(quad.vertices, quad.indices));
+    for (const MeshVertex& v : quad.vertices) {
+        CHECK(v.tangent.x == doctest::Approx(1.0f));
+        CHECK(v.tangent.y == doctest::Approx(0.0f));
+        CHECK(v.tangent.z == doctest::Approx(0.0f));
+        CHECK(v.tangent.w == -1.0f);
+    }
+    // Mesh without UVs still gets a unit tangent perpendicular to the normal.
+    MeshAsset noUv(&pool);
+    noUv.vertices.push_back({Vec3(0, 0, 0), Vec3(0, 1, 0), Vec2(0, 0), Vec4(0, 0, 0, 1)});
+    noUv.vertices.push_back({Vec3(1, 0, 0), Vec3(0, 1, 0), Vec2(0, 0), Vec4(0, 0, 0, 1)});
+    noUv.vertices.push_back({Vec3(0, 0, 1), Vec3(0, 1, 0), Vec2(0, 0), Vec4(0, 0, 0, 1)});
+    noUv.indices = {0, 1, 2};
+    REQUIRE(generateTangents(noUv.vertices, noUv.indices));
+    CHECK(
+        std::abs(dot(Vec3(noUv.vertices[0].tangent.x, noUv.vertices[0].tangent.y, noUv.vertices[0].tangent.z),
+                     Vec3(0, 1, 0))) < 1e-5f);
+    CHECK(noUv.vertices[0].tangent.w == 1.0f);
 }
 
 TEST_CASE("asset database stores objects and manifest") {

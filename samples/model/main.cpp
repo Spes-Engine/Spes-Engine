@@ -231,7 +231,7 @@ int main(int argc, char** argv) {
                 pipelineDesc.depthWrite = true;
                 pipelineDesc.depthCompare = rhi::CompareOp::GreaterEqual;
                 pipelineDesc.pushConstantBytes = sizeof(render::MeshPushConstants);
-                render::setupVertexLayout(pipelineDesc);
+                render::setupVertexLayout(pipelineDesc, /*includeTangent=*/false);
                 const Result<rhi::PipelineHandle> pipelineResult =
                     device.createGraphicsPipeline(pipelineDesc);
                 if (!pipelineResult) {

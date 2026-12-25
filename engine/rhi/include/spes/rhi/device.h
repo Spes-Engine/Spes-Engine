@@ -47,7 +47,7 @@ public:
     // Whole texture mip level, tightly packed rows, no padding. `bufferOffset` allows copying several
     // mip levels from a single staging buffer; it must be 4-byte aligned.
     virtual void copyBufferToTexture(BufferHandle source, TextureHandle destination, u32 mipLevel = 0,
-                                     usize bufferOffset = 0) = 0;
+                                     usize bufferOffset = 0, u32 arrayLayer = 0) = 0;
     virtual void copyTextureToBuffer(TextureHandle source, BufferHandle destination) = 0;
 
     // Blits mip 0 down the full chain of a texture with mipLevels > 1. Must be called outside a render
@@ -98,13 +98,18 @@ public:
     virtual Result<TextureHandle> createTexture(const TextureDesc& desc) = 0;
     virtual void destroyTexture(TextureHandle texture) = 0;
 
-    // Samplers and textures with TextureUsage::Sampled occupy slots in a global bindless descriptor set
-    // (set 0, binding 0 = sampled texture array, binding 1 = sampler array), available to every graphics
-    // pipeline. Slots are only reused once in-flight frames can no longer read them.
+    // Samplers, sampled textures and storage buffers occupy slots in a global bindless descriptor set
+    // (set 0: binding 0 = 2D texture array, 1 = sampler array, 2 = cube texture array,
+    // 3 = frame data storage buffer array, 4 = material data storage buffer array), available to every
+    // graphics pipeline. bindlessIndex() returns the slot in the array matching the resource kind; cube
+    // textures use binding 2, all other sampled textures binding 0, and buffers with
+    // BufferUsage::Storage use the same slot at bindings 3 and 4. Slots are only reused once in-flight
+    // frames can no longer read them.
     virtual Result<SamplerHandle> createSampler(const SamplerDesc& desc) = 0;
     virtual void destroySampler(SamplerHandle sampler) = 0;
     virtual u32 bindlessIndex(TextureHandle texture) const = 0;
     virtual u32 bindlessIndex(SamplerHandle sampler) const = 0;
+    virtual u32 bindlessIndex(BufferHandle buffer) const = 0;
 
     virtual Result<ShaderHandle> createShader(const ShaderDesc& desc) = 0;
     virtual void destroyShader(ShaderHandle shader) = 0;
