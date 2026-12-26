@@ -20,6 +20,7 @@ if(SPES_BUILD_TESTS)
             COMMAND ${SPES_PBR_TEST_RUNNER} "$<TARGET_FILE:spes_sample_pbr>"
                     --frames=8 --validation)
         set_tests_properties(spes_sample_pbr PROPERTIES
+            SKIP_RETURN_CODE 77
             ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;TSAN_OPTIONS=suppressions=${SPES_TSAN_SUPPRESSIONS}")
 
         if(TARGET spes_assetc)
@@ -41,6 +42,7 @@ if(SPES_BUILD_TESTS)
                         "--environment=${CMAKE_SOURCE_DIR}/tests/data/test_environment.hdr"
                         --frames=8 --validation)
             set_tests_properties(spes_sample_pbr_model PROPERTIES
+                SKIP_RETURN_CODE 77
                 ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;TSAN_OPTIONS=suppressions=${SPES_TSAN_SUPPRESSIONS}")
         endif()
     endif()

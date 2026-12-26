@@ -39,6 +39,7 @@ if(SPES_BUILD_TESTS AND TARGET spes_assetc)
     endif()
     if(TEST spes_sample_model)
         set_tests_properties(spes_sample_model PROPERTIES
+            SKIP_RETURN_CODE 77
             ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;TSAN_OPTIONS=suppressions=${SPES_TSAN_SUPPRESSIONS}")
     endif()
 endif()

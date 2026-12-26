@@ -51,7 +51,8 @@ jobs:
       # is clean. Add new top-level source directories here as they appear.
       - name: Check formatting
         run: |
-          find engine samples tests tools -type f \( -name '*.h' -o -name '*.hpp' -o -name '*.cpp' \) \
+          find engine samples tests tools -path '*/third_party' -prune -o \
+            -type f \( -name '*.h' -o -name '*.hpp' -o -name '*.cpp' \) -print \
             | xargs --no-run-if-empty clang-format --dry-run -Werror
 
       - name: Check module layering
