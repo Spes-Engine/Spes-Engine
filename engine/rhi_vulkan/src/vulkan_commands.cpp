@@ -518,11 +518,22 @@ void VulkanCommandList::beginRendering(const RenderPassDesc& pass) {
             fail("beginRendering(): the depth attachment is invalid or not in the DepthWrite state");
             return;
         }
-        if (!checkSize(record->width, record->height)) {
+        if (!checkSize(std::max(1u, record->width >> pass.depthAttachment.mipLevel),
+                       std::max(1u, record->height >> pass.depthAttachment.mipLevel))) {
             fail("beginRendering(): all attachments must have the same size");
             return;
         }
-        depth.imageView = record->view;
+        const VkImageView depthView =
+            (pass.depthAttachment.mipLevel == 0 && pass.depthAttachment.arrayLayer == 0 &&
+             record->mipLevels == 1 && record->arrayLayers == 1)
+                ? record->view
+                : m_device.getImageView(pass.depthAttachment.texture, pass.depthAttachment.mipLevel,
+                                        pass.depthAttachment.arrayLayer, VK_IMAGE_VIEW_TYPE_2D);
+        if (depthView == VK_NULL_HANDLE) {
+            fail("beginRendering(): the depth attachment refers to a missing mip level or array layer");
+            return;
+        }
+        depth.imageView = depthView;
         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth.loadOp = toVkLoadOp(pass.depthAttachment.loadOp);
         depth.storeOp = toVkStoreOp(pass.depthAttachment.storeOp);

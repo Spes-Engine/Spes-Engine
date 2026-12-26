@@ -67,11 +67,14 @@ descriptor set** shared by every graphics pipeline:
 | 0 | 2 | `TextureCube g_cubes[]` | `bindlessIndex(TextureHandle)` for cube textures |
 | 0 | 3 | `StructuredBuffer g_frames[]` (storage buffers) | `bindlessIndex(BufferHandle)` for `BufferUsage::Storage` |
 | 0 | 4 | `StructuredBuffer g_materials[]` (same slot as binding 3) | the same index, read through binding 4 |
+| 0 | 5 | `Texture2DArray g_shadowArrays[]` | `bindlessIndex(TextureHandle)` for non-cube textures with `arrayLayers > 1` |
 
 Pass those indices in push constants and index with `NonUniformResourceIndex` in Slang (see
 `samples/cube/shaders/mesh.slang`). `kInvalidBindlessIndex` signals an invalid handle or full array. Slots
 are recycled only after all in-flight frames that could read them have finished. Sampled textures must be in
-`ResourceState::ShaderRead` when drawn (the render graph's `read()` default).
+`ResourceState::ShaderRead` when drawn (the render graph's `read()` default). Depth-array shadow maps are
+sampled with `SampleLevel` and an ordinary clamp sampler plus manual comparison (no comparison sampler was
+added).
 
 ## Mipmaps
 
@@ -90,13 +93,15 @@ work. `AddressMode::ClampToEdge` is used for environment and prefiltered cube ma
 
 `TextureDesc::arrayLayers` (default 1) creates array images. `TextureDesc::cube = true` creates a
 cube-compatible image with 6 layers, which must be square. Cube textures are sampled through the cube
-bindless array (binding 2 above). `mipLevels` and `generateMips()` apply to every layer.
+bindless array (binding 2 above); other `arrayLayers > 1` textures (such as cascaded shadow maps) use
+binding 5. `mipLevels` and `generateMips()` apply to every layer.
 
-A color attachment renders to one subresource: `ColorAttachment::mipLevel` and `ColorAttachment::arrayLayer`
-(both default 0) select one mip and one layer, for example one cube face. State tracking is still one
-`ResourceState` per whole texture, so the caller transitions the whole texture to `RenderTarget` for the
-faces it renders and to `ShaderRead` afterwards. The Vulkan backend creates per-subresource image views on
-demand and destroys them with the texture, after the usual deferred destruction.
+Color and depth attachments render to one subresource: `ColorAttachment::mipLevel` / `arrayLayer` and
+`DepthAttachment::mipLevel` / `arrayLayer` (all default 0) select one mip and one layer, for example one
+cube face or one shadow cascade. State tracking is still one `ResourceState` per whole texture, so the
+caller transitions the whole texture to `RenderTarget` / `DepthWrite` for the subresources it renders and
+to `ShaderRead` afterwards. The Vulkan backend creates per-subresource image views on demand and destroys
+them with the texture, after the usual deferred destruction.
 
 ## Structured data for shaders
 

@@ -135,7 +135,8 @@ struct TextureDesc {
     u32 height = 1;
     u32 mipLevels = 1;    // 1 = no mipmaps; fullMipLevels(width, height) generates a full chain
     u32 arrayLayers = 1;  // 6 when `cube` is true (one layer per cube face: +X, -X, +Y, -Y, +Z, -Z)
-    bool cube = false;    // cube-compatible image, sampled through the cube bindless array
+    bool cube = false;    // cube-compatible image, sampled through the cube bindless array;
+                          // arrayLayers > 1 with cube == false uses the 2D-array bindless array
     Format format = Format::Undefined;
     TextureUsage usage = TextureUsage::None;
     const char* debugName = nullptr;
@@ -291,6 +292,8 @@ struct DepthAttachment {
     LoadOp loadOp = LoadOp::Clear;
     StoreOp storeOp = StoreOp::Store;
     f32 clearDepth = 0.0f;  // reverse-Z: the far plane is 0
+    u32 mipLevel = 0;       // render to one mip level...
+    u32 arrayLayer = 0;     // ...and one array layer (shadow cascade)
 };
 
 struct RenderPassDesc {

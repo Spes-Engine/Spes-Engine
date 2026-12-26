@@ -7,7 +7,8 @@ add_executable(spes_gpu_tests
     test_pbr_gpu.cpp
     test_render_graph_gpu.cpp
     test_textured_mesh_gpu.cpp
-    test_model_gpu.cpp)
+    test_model_gpu.cpp
+    test_shadows_bloom_fxaa_gpu.cpp)
 target_link_libraries(spes_gpu_tests PRIVATE spes::core spes::math spes::render spes::rhi_vulkan
     spes::assets spes::platform spes_test_support)
 spes_apply_test_options(spes_gpu_tests)

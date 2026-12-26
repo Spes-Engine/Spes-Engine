@@ -100,9 +100,10 @@ public:
 
     // Samplers, sampled textures and storage buffers occupy slots in a global bindless descriptor set
     // (set 0: binding 0 = 2D texture array, 1 = sampler array, 2 = cube texture array,
-    // 3 = frame data storage buffer array, 4 = material data storage buffer array), available to every
-    // graphics pipeline. bindlessIndex() returns the slot in the array matching the resource kind; cube
-    // textures use binding 2, all other sampled textures binding 0, and buffers with
+    // 3 = frame data storage buffer array, 4 = material data storage buffer array,
+    // 5 = 2D-array texture array), available to every graphics pipeline. bindlessIndex() returns the
+    // slot in the array matching the resource kind: cube textures use binding 2, 2D-array textures
+    // (arrayLayers > 1) binding 5, all other sampled textures binding 0, and buffers with
     // BufferUsage::Storage use the same slot at bindings 3 and 4. Slots are only reused once in-flight
     // frames can no longer read them.
     virtual Result<SamplerHandle> createSampler(const SamplerDesc& desc) = 0;

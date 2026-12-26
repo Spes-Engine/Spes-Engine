@@ -14,7 +14,9 @@ namespace spes::render {
 FrameConstants makeFrameConstants(const Mat4& viewProj, Vec3 cameraPosition, Vec3 lightDirection,
                                   Vec3 lightColor, f32 lightIntensity, const IblEnvironment& environment,
                                   u32 materialSamplerIndex, u32 skySamplerIndex, f32 environmentIntensity,
-                                  f32 exposureEV, TonemapOperator tonemap) {
+                                  f32 exposureEV, TonemapOperator tonemap, const ShadowSettings& shadows,
+                                  f32 cameraNear, u32 shadowArrayIndex, u32 shadowSamplerIndex,
+                                  bool shadowsEnabled, bool shadowDebug) {
     const Mat4 invViewProj = inverse(viewProj);
     FrameConstants frame{};
     for (u32 i = 0; i < 4; ++i) {
@@ -23,7 +25,7 @@ FrameConstants makeFrameConstants(const Mat4& viewProj, Vec3 cameraPosition, Vec
     }
     frame.cameraPosition = Vec4(cameraPosition, environmentIntensity);
     frame.lightDirection = Vec4(normalize(lightDirection), lightIntensity);
-    frame.lightColor = Vec4(lightColor, 1.0f);  // w = shadowFactor (1.0 until v0.10.0)
+    frame.lightColor = Vec4(lightColor, 1.0f);  // w = shadowFactor, computed in pbr.slang
     frame.renderParams =
         Vec4(exposureEV, static_cast<f32>(tonemap), static_cast<f32>(environment.prefilteredMipCount), 0.0f);
     frame.irradianceIndex = environment.irradianceIndex;
@@ -31,6 +33,8 @@ FrameConstants makeFrameConstants(const Mat4& viewProj, Vec3 cameraPosition, Vec
     frame.brdfLutIndex = environment.brdfLutIndex;
     frame.samplerIndex = materialSamplerIndex;
     frame.skySamplerIndex = skySamplerIndex;
+    fillShadowConstants(frame, invViewProj, lightDirection, shadows, cameraNear, shadowArrayIndex,
+                        shadowSamplerIndex, shadowsEnabled, shadowDebug);
     return frame;
 }
 
@@ -59,9 +63,17 @@ Result<PbrRendererPtr> PbrRenderer::create(rhi::Device& device, const PbrRendere
         device.destroyShader(skyShader.value());
         return tonemapShader.error();
     }
+    Result<rhi::ShaderHandle> shadowShader = loadRenderShader(device, "shadows", "shadows_shader");
+    if (!shadowShader) {
+        device.destroyShader(pbrShader.value());
+        device.destroyShader(skyShader.value());
+        device.destroyShader(tonemapShader.value());
+        return shadowShader.error();
+    }
     renderer->m_pbrShader = pbrShader.value();
     renderer->m_skyShader = skyShader.value();
     renderer->m_tonemapShader = tonemapShader.value();
+    renderer->m_shadowShader = shadowShader.value();
 
     rhi::GraphicsPipelineDesc pbrDesc;
     pbrDesc.vertexShader = renderer->m_pbrShader;
@@ -104,6 +116,19 @@ Result<PbrRendererPtr> PbrRenderer::create(rhi::Device& device, const PbrRendere
     tonemapDesc.pushConstantBytes = sizeof(TonemapPushConstants);
     tonemapDesc.debugName = "tonemap";
 
+    rhi::GraphicsPipelineDesc shadowDesc;
+    shadowDesc.vertexShader = renderer->m_shadowShader;
+    // Slang names a lone entry point "main" in SPIR-V (shadows.slang has no fragment entry).
+    shadowDesc.vertexEntry = "main";
+    setupVertexLayout(shadowDesc);
+    shadowDesc.cullMode = rhi::CullMode::Back;  // back faces culled to reduce self-shadowing
+    shadowDesc.depthTest = true;
+    shadowDesc.depthWrite = true;
+    shadowDesc.depthCompare = rhi::CompareOp::GreaterEqual;  // reverse-Z
+    shadowDesc.depthFormat = desc.depthFormat;               // D32Float texture array
+    shadowDesc.pushConstantBytes = sizeof(ShadowPushConstants);
+    shadowDesc.debugName = "shadow_cascade";
+
     Result<rhi::PipelineHandle> pbrPipeline = device.createGraphicsPipeline(pbrDesc);
     if (!pbrPipeline)
         return pbrPipeline.error();
@@ -118,9 +143,17 @@ Result<PbrRendererPtr> PbrRenderer::create(rhi::Device& device, const PbrRendere
         device.destroyPipeline(skyPipeline.value());
         return tonemapPipeline.error();
     }
+    Result<rhi::PipelineHandle> shadowPipeline = device.createGraphicsPipeline(shadowDesc);
+    if (!shadowPipeline) {
+        device.destroyPipeline(pbrPipeline.value());
+        device.destroyPipeline(skyPipeline.value());
+        device.destroyPipeline(tonemapPipeline.value());
+        return shadowPipeline.error();
+    }
     renderer->m_pbrPipeline = pbrPipeline.value();
     renderer->m_skyPipeline = skyPipeline.value();
     renderer->m_tonemapPipeline = tonemapPipeline.value();
+    renderer->m_shadowPipeline = shadowPipeline.value();
 
     if (!desc.materials.empty()) {
         const usize sizeBytes = desc.materials.size() * sizeof(MaterialData);
@@ -144,12 +177,16 @@ PbrRenderer::PbrRenderer(rhi::Device& device, const PbrRendererDesc& desc)
 PbrRenderer::~PbrRenderer() {
     if (m_materialBuffer.isValid())
         m_device.destroyBuffer(m_materialBuffer);
+    if (m_shadowPipeline.isValid())
+        m_device.destroyPipeline(m_shadowPipeline);
     if (m_tonemapPipeline.isValid())
         m_device.destroyPipeline(m_tonemapPipeline);
     if (m_skyPipeline.isValid())
         m_device.destroyPipeline(m_skyPipeline);
     if (m_pbrPipeline.isValid())
         m_device.destroyPipeline(m_pbrPipeline);
+    if (m_shadowShader.isValid())
+        m_device.destroyShader(m_shadowShader);
     if (m_tonemapShader.isValid())
         m_device.destroyShader(m_tonemapShader);
     if (m_skyShader.isValid())
@@ -165,6 +202,36 @@ void PbrRenderer::beginFrame(const FrameConstants& frame) {
     SPES_ASSERT(written && written.value().second == 0,
                 "FrameConstants must be the first write in a frame upload ring slot");
     m_frameBufferIndex = written ? written.value().first : rhi::kInvalidBindlessIndex;
+}
+
+void PbrRenderer::beginShadowCascade(rhi::CommandList& commands, rhi::TextureHandle shadowArray,
+                                     u32 arrayLayer, const Mat4& lightViewProj) {
+    m_shadowPush = {};
+    for (u32 i = 0; i < 4; ++i) {
+        m_shadowPush.cascadeCols[i] = lightViewProj.cols[i];
+    }
+    rhi::RenderPassDesc pass;
+    pass.depthAttachment.texture = shadowArray;
+    pass.depthAttachment.loadOp = rhi::LoadOp::Clear;
+    pass.depthAttachment.clearDepth = kShadowClearDepth;  // reverse-Z: far = 0
+    pass.depthAttachment.arrayLayer = arrayLayer;
+    commands.beginRendering(pass);
+    commands.bindPipeline(m_shadowPipeline);
+}
+
+void PbrRenderer::drawShadowMesh(rhi::CommandList& commands, const Mesh& mesh, const Mat4& model) {
+    ShadowPushConstants pc = m_shadowPush;
+    for (u32 i = 0; i < 4; ++i) {
+        pc.modelCols[i] = model.cols[i];
+    }
+    commands.bindVertexBuffer(0, mesh.vertexBuffer, 0);
+    commands.bindIndexBuffer(mesh.indexBuffer, rhi::IndexType::Uint32, 0);
+    commands.setPushConstants(&pc, sizeof(pc));
+    commands.drawIndexed(mesh.indexCount, 1, 0, 0, 0);
+}
+
+void PbrRenderer::endShadowCascade(rhi::CommandList& commands) {
+    commands.endRendering();
 }
 
 void PbrRenderer::beginScene(rhi::CommandList& commands, rhi::TextureHandle hdrColor,

@@ -4,7 +4,7 @@
 
 **Spes Engine** is an open-source, cross-platform game engine focused on realistic real-time graphics, fast iteration, and freedom for developers to choose their own language and workflow.
 
-**Status: pre-alpha foundation.** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, the render graph, the glTF importer and content-addressed asset database exist and are tested on Windows and Linux; `samples/cube` renders a lit, textured cube with depth testing and a fly camera, `samples/model` renders an imported glTF model, and `samples/pbr` renders PBR materials under image-based lighting with HDR tonemapping. This document describes where the project is headed and the decisions already made.
+**Status: pre-alpha foundation (v0.10.0).** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, the render graph, the glTF importer and content-addressed asset database exist and are tested on Windows and Linux; `samples/cube` renders a lit, textured cube with depth testing and a fly camera, `samples/model` renders an imported glTF model, and `samples/pbr` renders PBR materials under image-based lighting with cascaded sun shadows, bloom, HDR tonemapping and FXAA. This document describes where the project is headed and the decisions already made.
 
 ---
 
@@ -162,8 +162,8 @@ cmake/
 **Phase D: Look**
 - [x] PBR materials and image-based lighting (glTF metallic-roughness, IBL, `samples/pbr`)
 - [x] HDR pipeline and tonemapping (ACES, Reinhard, exposure; see `docs/rendering.md`)
-- [ ] Directional light with cascaded shadow maps (directional lighting is in v0.9.0; shadows in v0.10.0)
-- [ ] Basic post-processing: bloom and anti-aliasing (v0.10.0)
+- [x] Directional light with cascaded shadow maps (4 cascades, reverse-Z PCF; see `docs/rendering.md`)
+- [x] Basic post-processing: bloom and anti-aliasing (HDR bloom + FXAA; TAA is the next AA step)
 
 **Phase E: Gameplay and tooling**
 - [ ] ECS core
@@ -247,7 +247,7 @@ spes_assetc gc --root <asset-root>
 To view an imported model, pass the same root and the model's asset name to
 `build/<preset>/samples/model/spes_sample_model --assets=<asset-root> --model=<name>`.
 
-Run `build/<preset>/samples/pbr/spes_sample_pbr` for a grid of PBR spheres under the procedural sky. `--model=<name> --assets=<asset-root>` shows an imported glTF model instead, and `--environment=<file.hdr>` loads an HDR environment. Keys: fly camera, `[` / `]` exposure, `T` cycles the tonemap operator.
+Run `build/<preset>/samples/pbr/spes_sample_pbr` for a grid of PBR spheres under the procedural sky with cascaded sun shadows, bloom and FXAA. `--model=<name> --assets=<asset-root>` shows an imported glTF model instead, and `--environment=<file.hdr>` loads an HDR environment. Keys: fly camera (WASD + right-drag), `[` / `]` exposure, `T` cycles the tonemap operator, `Left`/`Right`/`Up`/`Down` sun direction, `C` cascade tint, `V` shadows on/off, `B` bloom intensity, `F` FXAA on/off, `Esc` quit.
 Its smoke test imports `tests/data/test_quad.gltf` with `assetc` at build time and runs a few
 deterministic frames; see `docs/assets.md` for the storage layout and formats.
 

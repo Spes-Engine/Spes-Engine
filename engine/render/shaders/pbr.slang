@@ -10,8 +10,16 @@ struct FrameConstants {
     float4 invViewProjCols[4];
     float4 cameraPosition;   // xyz = camera, w = environmentIntensity
     float4 lightDirection;   // xyz = direction toward the light, w = lightIntensity
-    float4 lightColor;       // rgb = linear light color, w = shadowFactor (1.0 until v0.10.0)
-    float4 renderParams;     // x = exposureEV, y = tonemapOperator, z = prefilteredMipCount
+    float4 lightColor;       // rgb = linear light color, w = shadowFactor (computed below)
+    float4 renderParams;     // x = exposureEV, y = tonemapOperator, z = prefilteredMipCount, w = shadow flags
+    float4 cascadeViewProjCols[4][4];  // light-space view-projection matrices, in columns
+    float4 cascadePlanes[2];           // [0] = (near, s1, s2, s3), [1] = (shadowDistance, mapSize, depthBias, slopeBias)
+    float4 shadowParams;               // x = normalBias, y = blendFraction
+    float4 cascadeTexelDepthScale;     // reverse-Z depth change across one shadow texel per cascade
+    uint shadowArrayIndex;
+    uint shadowSamplerIndex;
+    uint cascadeCount;
+    uint pad0;
     uint irradianceIndex;
     uint prefilteredIndex;
     uint brdfLutIndex;
@@ -47,6 +55,7 @@ struct PushConstants {
 [[vk::binding(2, 0)]] TextureCube g_cubes[];
 [[vk::binding(3, 0)]] StructuredBuffer<FrameConstants> g_frames[];
 [[vk::binding(4, 0)]] StructuredBuffer<MaterialData> g_materials[];
+[[vk::binding(5, 0)]] Texture2DArray g_shadowArrays[];
 
 struct VSOutput {
     float4 position : SV_Position;
@@ -107,6 +116,65 @@ float3 sampleTexture(uint index, SamplerState samp, float2 uv) {
     return g_textures[NonUniformResourceIndex(index)].Sample(samp, uv).rgb;
 }
 
+// Reverse-Z shadow convention (see engine/render/include/spes/render/shadows.h):
+// depth 1 = near (closest to the light), 0 = far, compare GreaterEqual. An occluder closer to the
+// light than the receiver has a LARGER stored depth, so the receiver is lit when
+// receiverDepth + bias >= storedDepth. Bias is added to the receiver's depth; the normal offset
+// moves the lookup position along the normal toward the light before projection.
+float sampleShadowCascade(FrameConstants frame, uint cascade, float3 worldPos, float3 normal, float NdotL) {
+    float3 offsetPos = worldPos + normal * (frame.shadowParams.x * (1.0 - NdotL));
+    float4 lightClip =
+        mulCols(frame.cascadeViewProjCols[cascade][0], frame.cascadeViewProjCols[cascade][1],
+                frame.cascadeViewProjCols[cascade][2], frame.cascadeViewProjCols[cascade][3],
+                float4(offsetPos, 1.0));
+    float3 lightNdc = lightClip.xyz / lightClip.w;  // w = 1 for the orthographic cascade projection
+    float2 uv = lightNdc.xy * 0.5 + 0.5;            // Vulkan NDC Y-down matches image UV Y-down
+    if (uv.x < 0.001 || uv.x > 0.999 || uv.y < 0.001 || uv.y > 0.999) {
+        return 1.0;  // outside the cascade: no shadow
+    }
+    float receiverDepth = lightNdc.z;
+    if (receiverDepth <= 0.0 || receiverDepth > 1.0) {
+        return 1.0;
+    }
+    float slope = sqrt(max(1.0 - NdotL * NdotL, 0.0)) / max(NdotL, 0.1);
+    // PCF taps offset by one texel comparison position, so the bias must cover the receiver's
+    // light-space depth change across a texel in addition to the constant/slope bias knobs.
+    float bias = frame.cascadePlanes[1].z +
+                 (frame.cascadePlanes[1].w + frame.cascadeTexelDepthScale[cascade]) * slope;
+    float texel = 1.0 / max(frame.cascadePlanes[1].y, 1.0);
+    Texture2DArray shadowMap = g_shadowArrays[NonUniformResourceIndex(frame.shadowArrayIndex)];
+    SamplerState shadowSamp = g_samplers[NonUniformResourceIndex(frame.shadowSamplerIndex)];
+    float lit = 0.0;
+    [unroll]
+    for (int y = -1; y <= 1; ++y) {
+        [unroll]
+        for (int x = -1; x <= 1; ++x) {
+            float2 tap = uv + float2(float(x), float(y)) * texel;
+            float stored = shadowMap.SampleLevel(shadowSamp, float3(tap, float(cascade)), 0.0).r;
+            lit += (receiverDepth + bias >= stored) ? 1.0 : 0.0;
+        }
+    }
+    return lit / 9.0;
+}
+
+// viewDepth is distance along the camera's -Z axis: row 3 of viewProj dotted with (worldPos, 1).
+uint selectShadowCascade(FrameConstants frame, float viewDepth, out float nextWeight) {
+    nextWeight = 0.0;
+    uint cascade = 0;
+    for (uint i = 0u; i < frame.cascadeCount && i < 4u; ++i) {
+        if (viewDepth >= frame.cascadePlanes[0][i]) {
+            cascade = i;
+        }
+    }
+    if (cascade + 1u < frame.cascadeCount && cascade < 3u) {
+        float nearSplit = frame.cascadePlanes[0][cascade];
+        float farSplit = frame.cascadePlanes[0][cascade + 1u];
+        float bandStart = farSplit - (farSplit - nearSplit) * frame.shadowParams.y;
+        nextWeight = saturate((viewDepth - bandStart) / max(farSplit - bandStart, 1e-3));
+    }
+    return cascade;
+}
+
 [shader("fragment")]
 float4 fsMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
     FrameConstants frame = g_frames[NonUniformResourceIndex(g_pc.frameBufferIndex)][0];
@@ -163,6 +231,26 @@ float4 fsMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
     float NdotH = saturate(dot(normal, H));
     float VdotH = saturate(dot(V, H));
 
+    // Row 3 of viewProj is (0, 0, 0, -1) in view space for perspectiveReverseZ, so its dot product
+    // with (worldPos, 1) is the view-space depth used for the cascade split planes.
+    float4 viewDepthRow = float4(frame.viewProjCols[0].w, frame.viewProjCols[1].w,
+                                 frame.viewProjCols[2].w, frame.viewProjCols[3].w);
+    float viewDepth = dot(float4(input.worldPosition, 1.0), viewDepthRow);
+    uint shadowFlags = asuint(frame.renderParams.w);
+    float nextWeight = 0.0;
+    uint cascade = selectShadowCascade(frame, viewDepth, nextWeight);
+    float shadowFactor = 1.0;
+    if ((shadowFlags & 1u) != 0u && frame.shadowArrayIndex != kInvalidIndex && NdotL > 0.0) {
+        float own = sampleShadowCascade(frame, cascade, input.worldPosition, normal, NdotL);
+        if (nextWeight > 0.0) {
+            float next = sampleShadowCascade(frame, cascade + 1u, input.worldPosition, normal, NdotL);
+            shadowFactor = lerp(own, next, nextWeight);
+        } else {
+            shadowFactor = own;
+        }
+    }
+    frame.lightColor.w = shadowFactor;  // contract: shadow factor attenuates direct light only
+
     float3 F0 = lerp(float3(0.04, 0.04, 0.04), baseColor.rgb, metallic);
     float3 diffuseColor = baseColor.rgb * (1.0 - metallic);
     float3 F = fresnelSchlick(VdotH, F0);
@@ -188,5 +276,14 @@ float4 fsMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
     float3 ambient = (kD * diffuseColor * irradiance +
                       prefiltered * (F0 * brdf.x + brdf.y)) * occlusion;
 
-    return float4(direct + ambient + emissive, baseColor.a);
+    float3 color = direct + ambient + emissive;
+    if ((shadowFlags & 2u) != 0u) {
+        float3 tint = float3(1.0, 0.25, 0.25);
+        if (cascade == 1u) tint = float3(0.3, 1.0, 0.3);
+        else if (cascade == 2u) tint = float3(0.35, 0.55, 1.0);
+        else if (cascade >= 3u) tint = float3(1.0, 0.9, 0.25);
+        float luma = dot(color, float3(0.299, 0.587, 0.114));
+        color = lerp(color, tint * max(luma, 0.2), 0.45);
+    }
+    return float4(color, baseColor.a);
 }

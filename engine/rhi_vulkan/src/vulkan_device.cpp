@@ -250,10 +250,10 @@ StateInfo stateInfo(ResourceState state) {
 VulkanDevice::VulkanDevice()
     : m_resource(defaultAllocator()), m_buffers(&m_resource), m_textures(&m_resource),
       m_samplers(&m_resource), m_shaders(&m_resource), m_pipelines(&m_resource),
-      m_freeTextureSlots(&m_resource), m_freeCubeSlots(&m_resource), m_freeSamplerSlots(&m_resource),
-      m_freeBufferSlots(&m_resource), m_subviews(&m_resource), m_pendingTextureSlots(&m_resource),
-      m_pendingCubeSlots(&m_resource), m_pendingSamplerSlots(&m_resource), m_pendingBufferSlots(&m_resource) {
-}
+      m_freeTextureSlots(&m_resource), m_freeArraySlots(&m_resource), m_freeCubeSlots(&m_resource),
+      m_freeSamplerSlots(&m_resource), m_freeBufferSlots(&m_resource), m_subviews(&m_resource),
+      m_pendingTextureSlots(&m_resource), m_pendingArraySlots(&m_resource), m_pendingCubeSlots(&m_resource),
+      m_pendingSamplerSlots(&m_resource), m_pendingBufferSlots(&m_resource) {}
 
 Result<std::unique_ptr<VulkanDevice>> VulkanDevice::create(const VulkanDeviceDesc& desc) {
     std::unique_ptr<VulkanDevice> device(new VulkanDevice());
@@ -532,9 +532,10 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
 
 Result<void> VulkanDevice::initializeBindless() {
     // Set 0 holds unsized arrays of 2D sampled images (0), samplers (1), cube sampled images (2),
-    // frame/storage data buffers (3) and material data buffers (4). All bindings are partially bound
-    // and update-after-bind so individual slots can be written without touching others.
-    constexpr u32 kBindingCount = 5;
+    // frame/storage data buffers (3), material data buffers (4) and 2D-array sampled images (5,
+    // e.g. shadow cascade arrays). All bindings are partially bound and update-after-bind so
+    // individual slots can be written without touching others.
+    constexpr u32 kBindingCount = 6;
     constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     VkDescriptorSetLayoutBinding bindings[kBindingCount]{};
     bindings[0] = {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessTextureCount, kStages, nullptr};
@@ -542,6 +543,7 @@ Result<void> VulkanDevice::initializeBindless() {
     bindings[2] = {2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessCubeCount, kStages, nullptr};
     bindings[3] = {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBufferCount, kStages, nullptr};
     bindings[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBufferCount, kStages, nullptr};
+    bindings[5] = {5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessArrayCount, kStages, nullptr};
 
     const VkDescriptorBindingFlags flags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
                                            VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
@@ -567,7 +569,8 @@ Result<void> VulkanDevice::initializeBindless() {
     }
 
     VkDescriptorPoolSize poolSizes[3]{};
-    poolSizes[0] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessTextureCount + kBindlessCubeCount};
+    poolSizes[0] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                    kBindlessTextureCount + kBindlessCubeCount + kBindlessArrayCount};
     poolSizes[1] = {VK_DESCRIPTOR_TYPE_SAMPLER, kBindlessSamplerCount};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2u * kBindlessBufferCount};
     VkDescriptorPoolCreateInfo poolInfo =
@@ -744,6 +747,7 @@ void VulkanDevice::flushDeletions() {
         pending.resize(count);
     };
     releaseSlots(m_pendingTextureSlots, m_freeTextureSlots);
+    releaseSlots(m_pendingArraySlots, m_freeArraySlots);
     releaseSlots(m_pendingCubeSlots, m_freeCubeSlots);
     releaseSlots(m_pendingSamplerSlots, m_freeSamplerSlots);
     releaseSlots(m_pendingBufferSlots, m_freeBufferSlots);
@@ -949,18 +953,25 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc& desc) {
         }
     }
     if (hasFlag(desc.usage, TextureUsage::Sampled)) {
-        // Cube maps occupy the cube bindless binding; everything else uses the 2D array binding.
-        std::pmr::vector<u32>& freeSlots = desc.cube ? m_freeCubeSlots : m_freeTextureSlots;
-        u32& highWater = desc.cube ? m_bindlessCubeAllocations : m_bindlessAllocations;
-        const u32 capacity = desc.cube ? kBindlessCubeCount : kBindlessTextureCount;
+        // Cube maps occupy binding 2, 2D-array textures binding 5, and everything else binding 0.
+        const bool isArray = !desc.cube && arrayLayers > 1;
+        std::pmr::vector<u32>& freeSlots =
+            desc.cube ? m_freeCubeSlots : (isArray ? m_freeArraySlots : m_freeTextureSlots);
+        u32& highWater = desc.cube ? m_bindlessCubeAllocations
+                                   : (isArray ? m_bindlessArrayAllocations : m_bindlessAllocations);
+        const u32 capacity =
+            desc.cube ? kBindlessCubeCount : (isArray ? kBindlessArrayCount : kBindlessTextureCount);
         const u32 slot = acquireBindlessSlot(freeSlots, highWater, capacity);
         if (slot == kInvalidBindlessIndex) {
             destroyTextureRecord(record);
             return makeError(ErrorCode::OutOfRange, desc.cube ? "bindless cube texture array is full"
+                                                    : isArray ? "bindless 2D-array texture array is full"
                                                               : "bindless texture array is full");
         }
         if (desc.cube) {
             record.cubeBindlessIndex = slot;
+        } else if (isArray) {
+            record.arrayBindlessIndex = slot;
         } else {
             record.bindlessIndex = slot;
         }
@@ -969,7 +980,7 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc& desc) {
         textureImageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         VkWriteDescriptorSet write = makeInfo<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
         write.dstSet = m_bindlessSet;
-        write.dstBinding = desc.cube ? 2u : 0u;
+        write.dstBinding = desc.cube ? 2u : (isArray ? 5u : 0u);
         write.dstArrayElement = slot;
         write.descriptorCount = 1;
         write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -1010,9 +1021,11 @@ void VulkanDevice::destroyTexture(TextureHandle texture) {
                                         [texture](const SubresourceView& v) { return v.texture == texture; }),
                          m_subviews.end());
         const u32 slot = record->bindlessIndex;
+        const u32 arraySlot = record->arrayBindlessIndex;
         const u32 cubeSlot = record->cubeBindlessIndex;
         m_textures.remove(texture);
         releaseBindlessSlot(m_freeTextureSlots, m_pendingTextureSlots, slot);
+        releaseBindlessSlot(m_freeArraySlots, m_pendingArraySlots, arraySlot);
         releaseBindlessSlot(m_freeCubeSlots, m_pendingCubeSlots, cubeSlot);
         retire(deletion);
     }
@@ -1100,7 +1113,11 @@ u32 VulkanDevice::bindlessIndex(TextureHandle texture) const {
     if (record == nullptr) {
         return kInvalidBindlessIndex;
     }
-    return record->cube ? record->cubeBindlessIndex : record->bindlessIndex;
+    if (record->cube) {
+        return record->cubeBindlessIndex;
+    }
+    return record->arrayBindlessIndex != kInvalidBindlessIndex ? record->arrayBindlessIndex
+                                                               : record->bindlessIndex;
 }
 
 u32 VulkanDevice::bindlessIndex(SamplerHandle sampler) const {
@@ -1192,10 +1209,14 @@ void VulkanDevice::destroyShader(ShaderHandle shader) {
 Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipelineDesc& desc) {
     const ShaderRecord* vertexShader = m_shaders.get(desc.vertexShader);
     const ShaderRecord* fragmentShader = m_shaders.get(desc.fragmentShader);
-    if (vertexShader == nullptr || fragmentShader == nullptr) {
-        return makeError(ErrorCode::InvalidArgument, "pipeline needs valid vertex and fragment shaders");
+    // Depth-only pipelines (e.g. shadow cascades) need no fragment shader or color attachments.
+    const bool depthOnly = desc.colorFormatCount == 0 && desc.depthFormat != Format::Undefined;
+    if (vertexShader == nullptr || (!depthOnly && fragmentShader == nullptr)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         depthOnly ? "pipeline needs a valid vertex shader"
+                                   : "pipeline needs valid vertex and fragment shaders");
     }
-    if (desc.vertexEntry == nullptr || desc.fragmentEntry == nullptr) {
+    if (desc.vertexEntry == nullptr || (!depthOnly && desc.fragmentEntry == nullptr)) {
         return makeError(ErrorCode::InvalidArgument, "pipeline shader entry point names must not be null");
     }
     if (desc.colorFormatCount > kMaxColorAttachments || desc.vertexBindingCount > kMaxVertexBindings ||
@@ -1235,10 +1256,14 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
     stages[0].module = vertexShader->module;
     stages[0].pName = desc.vertexEntry;
-    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = fragmentShader->module;
-    stages[1].pName = desc.fragmentEntry;
+    u32 stageCount = 1;
+    if (!depthOnly) {
+        stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        stages[1].module = fragmentShader->module;
+        stages[1].pName = desc.fragmentEntry;
+        stageCount = 2;
+    }
 
     VkVertexInputBindingDescription bindings[kMaxVertexBindings]{};
     for (u32 i = 0; i < desc.vertexBindingCount; ++i) {
@@ -1324,7 +1349,7 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
     VkGraphicsPipelineCreateInfo pipelineInfo =
         makeInfo<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
     pipelineInfo.pNext = &rendering;
-    pipelineInfo.stageCount = 2;
+    pipelineInfo.stageCount = stageCount;
     pipelineInfo.pStages = stages;
     pipelineInfo.pVertexInputState = &vertexInput;
     pipelineInfo.pInputAssemblyState = &inputAssembly;

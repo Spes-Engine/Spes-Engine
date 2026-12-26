@@ -297,6 +297,11 @@ Result<void> RenderGraph::compile() {
             if (access.resourceKind != detail::ResourceKind::Texture || !isRead(access.kind)) {
                 continue;
             }
+            if (access.kind == detail::AccessKind::ReadWrite) {
+                // A readWrite access declares its own write within this pass (for example the
+                // multi-step bloom chain), so it does not need an earlier producer pass.
+                continue;
+            }
             const detail::TextureSlot& slot = m_textureSlots[access.resourceIndex];
             if (slot.origin != detail::ResourceOrigin::Transient) {
                 continue;

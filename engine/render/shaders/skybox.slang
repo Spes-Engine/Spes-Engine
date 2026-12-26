@@ -8,6 +8,13 @@ struct FrameConstants {
     float4 lightDirection;
     float4 lightColor;
     float4 renderParams;
+    float4 cascadeViewProjCols[4][4];
+    float4 cascadePlanes[2];
+    float4 shadowParams;
+    uint shadowArrayIndex;
+    uint shadowSamplerIndex;
+    uint cascadeCount;
+    uint pad0;
     uint irradianceIndex;
     uint prefilteredIndex;
     uint brdfLutIndex;

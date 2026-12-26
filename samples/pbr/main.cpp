@@ -36,6 +36,8 @@
 #include "spes/platform/platform.h"
 #include "spes/platform/timing.h"
 #include "spes/platform/window.h"
+#include "spes/render/bloom.h"
+#include "spes/render/fxaa.h"
 #include "spes/render/ibl.h"
 #include "spes/render/mesh.h"
 #include "spes/render/model_loader.h"
@@ -358,6 +360,7 @@ int main(int argc, char** argv) {
         }
 
         render::Mesh sphereMesh;
+        render::Mesh groundMesh;
         std::vector<rhi::TextureHandle> ownedTextures;
         std::vector<render::MaterialData> materials;
         std::vector<DrawItem> items;
@@ -373,8 +376,23 @@ int main(int argc, char** argv) {
             } else {
                 sphereMesh = uploaded.value();
             }
-            materials.reserve(static_cast<usize>(kGridColumns) * kGridRows);
-            items.reserve(static_cast<usize>(kGridColumns) * kGridRows);
+            auto groundUploaded =
+                render::uploadMesh(device, render::createPlaneMeshData(16.0f, resource), "pbr_ground");
+            if (!groundUploaded) {
+                SPES_LOG_ERROR("sample", "uploadMesh(ground) failed: %s", groundUploaded.error().message);
+                exitCode = 1;
+            } else {
+                groundMesh = groundUploaded.value();
+            }
+            materials.reserve(static_cast<usize>(kGridColumns) * kGridRows + 1u);
+            items.reserve(static_cast<usize>(kGridColumns) * kGridRows + 1u);
+            // Matte ground below the sphere grid so the sun's cascade shadows are easy to see.
+            render::MaterialData ground{};
+            ground.baseColorFactor = Vec4(0.38f, 0.39f, 0.42f, 1.0f);
+            ground.emissiveFactorStrength = Vec4(0.0f, 0.0f, 0.0f, 1.0f);
+            ground.params = Vec4(0.0f, 0.9f, 1.0f, static_cast<f32>(materialSamplerIndex));
+            items.push_back({translation(Vec3(0.0f, -4.8f, 0.0f)), static_cast<u32>(materials.size()), 0});
+            materials.push_back(ground);
             for (u32 row = 0; row < kGridRows; ++row) {
                 const f32 roughness = 0.05f + 0.95f * static_cast<f32>(row) / (kGridRows - 1u);
                 for (u32 col = 0; col < kGridColumns; ++col) {
@@ -423,6 +441,27 @@ int main(int argc, char** argv) {
             }
         }
 
+        // One D32Float texture array holds all four cascades (one layer per cascade). It lives
+        // outside the graph so its bindless array slot stays valid across frames and resizes.
+        rhi::TextureHandle shadowArray;
+        u32 shadowArrayIndex = rhi::kInvalidBindlessIndex;
+        if (exitCode == 0) {
+            auto shadowResult =
+                device.createTexture({.width = render::ShadowSettings{}.mapSize,
+                                      .height = render::ShadowSettings{}.mapSize,
+                                      .arrayLayers = render::kShadowCascadeCount,
+                                      .format = rhi::Format::D32Float,
+                                      .usage = rhi::TextureUsage::DepthStencil | rhi::TextureUsage::Sampled,
+                                      .debugName = "cascaded_shadow_array"});
+            if (!shadowResult) {
+                SPES_LOG_ERROR("sample", "cannot create shadow array: %s", shadowResult.error().message);
+                exitCode = 1;
+            } else {
+                shadowArray = shadowResult.value();
+                shadowArrayIndex = device.bindlessIndex(shadowArray);
+            }
+        }
+
         render::PbrRendererPtr renderer;
         if (exitCode == 0) {
             auto rendererResult =
@@ -437,6 +476,27 @@ int main(int argc, char** argv) {
                 exitCode = 1;
             } else {
                 renderer = std::move(rendererResult.value());
+            }
+        }
+
+        render::BloomPtr bloom;
+        render::FxaaPtr fxaa;
+        if (exitCode == 0) {
+            auto bloomResult = render::Bloom::create(device);
+            if (!bloomResult) {
+                SPES_LOG_ERROR("sample", "Bloom::create failed: %s", bloomResult.error().message);
+                exitCode = 1;
+            } else {
+                bloom = std::move(bloomResult.value());
+            }
+        }
+        if (exitCode == 0) {
+            auto fxaaResult = render::Fxaa::create(device, swapchainInfo.format);
+            if (!fxaaResult) {
+                SPES_LOG_ERROR("sample", "Fxaa::create failed: %s", fxaaResult.error().message);
+                exitCode = 1;
+            } else {
+                fxaa = std::move(fxaaResult.value());
             }
         }
 
@@ -458,6 +518,16 @@ int main(int argc, char** argv) {
         FrameTimer timer;
         f32 exposureEV = 0.0f;
         render::TonemapOperator tonemap = render::TonemapOperator::ACES;
+        f32 sunAzimuth = 0.7f;
+        f32 sunElevation = 0.8f;
+        bool shadowDebug = false;
+        bool shadowsEnabled = true;
+        bool fxaaEnabled = true;
+        u32 bloomLevel = 1;  // indices into kBloomIntensities
+        constexpr f32 kBloomIntensities[] = {0.0f, 0.35f, 0.8f, 1.5f};
+        render::ShadowSettings shadowSettings;
+        render::BloomSettings bloomSettings;
+        render::FxaaSettings fxaaSettings;
         u32 frame = 0;
         u32 presentFailures = 0;
         bool running = exitCode == 0;
@@ -486,6 +556,32 @@ int main(int argc, char** argv) {
             if (input.wasKeyPressed(KeyCode::T)) {
                 tonemap = tonemap == render::TonemapOperator::ACES ? render::TonemapOperator::Reinhard
                                                                    : render::TonemapOperator::ACES;
+            }
+            if (input.wasKeyPressed(KeyCode::Left)) {
+                sunAzimuth -= 0.12f;
+            }
+            if (input.wasKeyPressed(KeyCode::Right)) {
+                sunAzimuth += 0.12f;
+            }
+            if (input.wasKeyPressed(KeyCode::Up)) {
+                sunElevation = std::clamp(sunElevation + 0.08f, 0.08f, 1.5f);
+            }
+            if (input.wasKeyPressed(KeyCode::Down)) {
+                sunElevation = std::clamp(sunElevation - 0.08f, 0.08f, 1.5f);
+            }
+            if (input.wasKeyPressed(KeyCode::C)) {
+                shadowDebug = !shadowDebug;
+            }
+            if (input.wasKeyPressed(KeyCode::V)) {
+                shadowsEnabled = !shadowsEnabled;
+            }
+            if (input.wasKeyPressed(KeyCode::B)) {
+                bloomLevel = (bloomLevel + 1u) % 4u;
+                bloomSettings.intensity = kBloomIntensities[bloomLevel];
+            }
+            if (input.wasKeyPressed(KeyCode::F)) {
+                fxaaEnabled = !fxaaEnabled;
+                fxaaSettings.enabled = fxaaEnabled;
             }
             if (!running) {
                 break;
@@ -532,14 +628,47 @@ int main(int argc, char** argv) {
 
             const Mat4 viewProj =
                 camera.viewProjectionMatrix(static_cast<f32>(pixelWidth) / static_cast<f32>(pixelHeight));
+            const Vec3 lightDirection(std::cos(sunElevation) * std::sin(sunAzimuth), std::sin(sunElevation),
+                                      std::cos(sunElevation) * std::cos(sunAzimuth));
             const render::FrameConstants frameConstants = render::makeFrameConstants(
-                viewProj, camera.position, Vec3(0.45f, 0.72f, 0.52f), Vec3(1.0f, 0.96f, 0.9f), 2.5f,
-                environment, materialSamplerIndex, skySamplerIndex, 1.0f, exposureEV, tonemap);
+                viewProj, camera.position, lightDirection, Vec3(1.0f, 0.96f, 0.9f), 2.5f, environment,
+                materialSamplerIndex, skySamplerIndex, 1.0f, exposureEV, tonemap, shadowSettings,
+                camera.nearPlane, shadowArrayIndex, skySamplerIndex, shadowsEnabled, shadowDebug);
             renderer->beginFrame(frameConstants);
+
+            auto drawOpaque = [&](rhi::CommandList& cmd, bool shadowPass) {
+                if (modelName.empty()) {
+                    // items[0] is the ground plane; the rest are the sphere grid.
+                    if (shadowPass) {
+                        renderer->drawShadowMesh(cmd, groundMesh, items[0].world);
+                        for (usize i = 1; i < items.size(); ++i) {
+                            renderer->drawShadowMesh(cmd, sphereMesh, items[i].world);
+                        }
+                    } else {
+                        renderer->drawMesh(cmd, groundMesh, items[0].materialIndex, items[0].world,
+                                           items[0].flags);
+                        for (usize i = 1; i < items.size(); ++i) {
+                            renderer->drawMesh(cmd, sphereMesh, items[i].materialIndex, items[i].world,
+                                               items[i].flags);
+                        }
+                    }
+                } else {
+                    for (usize i = 0; i < items.size(); ++i) {
+                        if (shadowPass) {
+                            renderer->drawShadowMesh(cmd, loaded.instances[i].mesh, items[i].world);
+                        } else {
+                            renderer->drawMesh(cmd, loaded.instances[i].mesh, items[i].materialIndex,
+                                               items[i].world, items[i].flags);
+                        }
+                    }
+                }
+            };
 
             graph.beginFrame();
             const render::GraphTexture target =
                 graph.importTexture("backbuffer", backbuffer.value(), rhi::ResourceState::RenderTarget);
+            const render::GraphTexture shadowGraph =
+                graph.importTexture("shadow_array", shadowArray, rhi::ResourceState::ShaderRead);
             const rhi::TextureDesc hdrDesc{.width = pixelWidth,
                                            .height = pixelHeight,
                                            .format = rhi::Format::RGBA16Float,
@@ -553,37 +682,70 @@ int main(int argc, char** argv) {
                                              .format = rhi::Format::D32Float,
                                              .usage = rhi::TextureUsage::DepthStencil};
             const render::GraphTexture depth = graph.createTexture("depth", depthDesc);
+            const render::GraphTexture ldrColor = graph.createTexture(
+                "ldr_color", {.width = pixelWidth,
+                              .height = pixelHeight,
+                              .format = rhi::Format::RGBA8Unorm,
+                              .usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled});
+            const render::BloomTargets bloomTargets = bloom->createTargets(graph, pixelWidth, pixelHeight, 5);
+
+            for (u32 cascade = 0; cascade < render::kShadowCascadeCount; ++cascade) {
+                char name[32];
+                std::snprintf(name, sizeof(name), "shadowCascade%u", cascade);
+                graph.addPass(
+                    name,
+                    [&](render::PassBuilder& pass) {
+                        pass.write(shadowGraph, rhi::ResourceState::DepthWrite);
+                    },
+                    [&, cascade](render::PassContext& context) {
+                        Mat4 lightViewProj;
+                        for (u32 c = 0; c < 4; ++c) {
+                            lightViewProj.cols[c] = frameConstants.cascadeViewProjCols[cascade][c];
+                        }
+                        renderer->beginShadowCascade(context.commands, shadowArray, cascade, lightViewProj);
+                        drawOpaque(context.commands, true);
+                        renderer->endShadowCascade(context.commands);
+                    });
+            }
             graph.addPass(
                 "scene",
                 [&](render::PassBuilder& pass) {
+                    pass.read(shadowGraph, rhi::ResourceState::ShaderRead);
                     pass.write(hdrColor);
                     pass.write(depth, rhi::ResourceState::DepthWrite);
                 },
                 [&](render::PassContext& context) {
                     renderer->beginScene(context.commands, context.texture(hdrColor), context.texture(depth));
                     renderer->drawSkybox(context.commands, environment.environmentCube);
-                    if (modelName.empty()) {
-                        for (const DrawItem& item : items) {
-                            renderer->drawMesh(context.commands, sphereMesh, item.materialIndex, item.world,
-                                               item.flags);
-                        }
-                    } else {
-                        for (usize i = 0; i < items.size(); ++i) {
-                            renderer->drawMesh(context.commands, loaded.instances[i].mesh,
-                                               items[i].materialIndex, items[i].world, items[i].flags);
-                        }
-                    }
+                    drawOpaque(context.commands, false);
                     renderer->endScene(context.commands);
                 });
             graph.addPass(
-                "tonemap",
+                "bloom", [&](render::PassBuilder& pass) { bloom->setupPass(pass, bloomTargets, hdrColor); },
+                [&](render::PassContext& context) {
+                    bloom->execute(context, hdrColor, bloomTargets, bloomSettings);
+                });
+            graph.addPass(
+                "composite-tonemap",
                 [&](render::PassBuilder& pass) {
                     pass.read(hdrColor, rhi::ResourceState::ShaderRead);
+                    pass.read(bloomTargets.result, rhi::ResourceState::ShaderRead);
+                    pass.write(ldrColor);
+                },
+                [&](render::PassContext& context) {
+                    bloom->drawComposite(context.commands, context.texture(hdrColor),
+                                         context.texture(bloomTargets.result), context.texture(ldrColor),
+                                         bloomSettings, exposureEV, tonemap);
+                });
+            graph.addPass(
+                "fxaa",
+                [&](render::PassBuilder& pass) {
+                    pass.read(ldrColor, rhi::ResourceState::ShaderRead);
                     pass.write(target);
                 },
                 [&](render::PassContext& context) {
-                    renderer->drawTonemap(context.commands, context.texture(hdrColor),
-                                          context.texture(target));
+                    fxaa->draw(context.commands, context.texture(ldrColor), context.texture(target),
+                               pixelWidth, pixelHeight, fxaaSettings);
                 });
             if (const Result<void> compiled = graph.compile(); !compiled) {
                 SPES_LOG_ERROR("sample", "render graph: %s", compiled.error().message);
@@ -623,9 +785,15 @@ int main(int argc, char** argv) {
 
         device.waitIdle();
         commandLists.clear();
+        fxaa.reset();
+        bloom.reset();
         renderer.reset();
         render::destroyLoadedModel(device, loaded);
         render::destroyMesh(device, sphereMesh);
+        render::destroyMesh(device, groundMesh);
+        if (shadowArray.isValid()) {
+            device.destroyTexture(shadowArray);
+        }
         for (rhi::TextureHandle texture : ownedTextures) {
             device.destroyTexture(texture);
         }

@@ -10,19 +10,25 @@
 #include "spes/render/ibl.h"
 #include "spes/render/mesh.h"
 #include "spes/render/pbr_types.h"
+#include "spes/render/shadows.h"
 #include "spes/rhi/device.h"
 #include "spes/rhi/types.h"
 
 namespace spes::render {
 
-// Fills a FrameConstants block from a camera view-projection matrix, light, IBL environment and
-// tonemap settings. The inverse view-projection matrix is used by the skybox pass to reconstruct
-// view rays. `lightDirection` points toward the light.
+// Fills a FrameConstants block from a camera view-projection matrix, light, IBL environment,
+// tonemap settings and cascade shadow parameters. The inverse view-projection matrix is used by the
+// skybox pass to reconstruct view rays and by the shadow cascade fitter. `lightDirection` points
+// toward the light.
 FrameConstants makeFrameConstants(const Mat4& viewProj, Vec3 cameraPosition, Vec3 lightDirection,
                                   Vec3 lightColor, f32 lightIntensity, const IblEnvironment& environment,
                                   u32 materialSamplerIndex, u32 skySamplerIndex,
                                   f32 environmentIntensity = 1.0f, f32 exposureEV = 0.0f,
-                                  TonemapOperator tonemap = TonemapOperator::ACES);
+                                  TonemapOperator tonemap = TonemapOperator::ACES,
+                                  const ShadowSettings& shadows = {}, f32 cameraNear = 0.1f,
+                                  u32 shadowArrayIndex = rhi::kInvalidBindlessIndex,
+                                  u32 shadowSamplerIndex = rhi::kInvalidBindlessIndex,
+                                  bool shadowsEnabled = true, bool shadowDebug = false);
 
 struct PbrRendererDesc {
     rhi::Format hdrFormat = rhi::Format::RGBA16Float;
@@ -33,13 +39,16 @@ struct PbrRendererDesc {
     u32 skySamplerIndex = rhi::kInvalidBindlessIndex;  // clamp sampler for environment maps
 };
 
-// Owns the PBR, skybox and tonemap pipelines plus the per-frame constants upload ring and the
-// read-only materials storage buffer. Called from inside RenderGraph pass execute callbacks; the
+// Owns the PBR, skybox, shadow and tonemap pipelines plus the per-frame constants upload ring and
+// the read-only materials storage buffer. Called from inside RenderGraph pass execute callbacks; the
 // graph owns all resource transitions and textures (including the transient HDR color target).
 //
-// Draw order inside the `scene` pass: a fullscreen skybox triangle with depth test and write
-// disabled, followed by opaque meshes with reverse-Z depth testing (1 = near, 0 = far). The
-// `tonemap` pass then reads the HDR color and writes the swapchain backbuffer in linear space.
+// Shadow cascades are drawn into one D32Float texture array (one layer per cascade) with a
+// depth-only pipeline, reverse-Z clear 0 and compare GreaterEqual. Draw order inside the `scene`
+// pass: a fullscreen skybox triangle with depth test and write disabled, followed by opaque meshes
+// with reverse-Z depth testing (1 = near, 0 = far) and cascade PCF shadowing of the direct light.
+// The tonemap/composite pass then reads the HDR color (plus optional bloom) and writes a linear LDR
+// target; FXAA writes the sRGB swapchain backbuffer.
 class PbrRenderer;
 
 struct PbrRendererDeleter {
@@ -58,6 +67,14 @@ public:
     // Uploads this frame's FrameConstants into the per-frame upload ring and records the slot's
     // bindless index for the draw calls below. Call once per frame before rendering.
     void beginFrame(const FrameConstants& frame);
+
+    // Depth-only cascade pass: writes one layer of the shadow array and records the light matrix
+    // for the drawShadowMesh() calls that follow. Back-face culling plus slope-scaled normal-offset
+    // bias in pbr.slang suppress shadow acne on closed meshes.
+    void beginShadowCascade(rhi::CommandList& commands, rhi::TextureHandle shadowArray, u32 arrayLayer,
+                            const Mat4& lightViewProj);
+    void drawShadowMesh(rhi::CommandList& commands, const Mesh& mesh, const Mat4& model);
+    void endShadowCascade(rhi::CommandList& commands);
 
     void beginScene(rhi::CommandList& commands, rhi::TextureHandle hdrColor, rhi::TextureHandle depth,
                     rhi::LoadOp depthLoadOp = rhi::LoadOp::Clear);
@@ -79,14 +96,17 @@ private:
     rhi::ShaderHandle m_pbrShader;
     rhi::ShaderHandle m_skyShader;
     rhi::ShaderHandle m_tonemapShader;
+    rhi::ShaderHandle m_shadowShader;
     rhi::PipelineHandle m_pbrPipeline;
     rhi::PipelineHandle m_skyPipeline;
     rhi::PipelineHandle m_tonemapPipeline;
+    rhi::PipelineHandle m_shadowPipeline;
     rhi::BufferHandle m_materialBuffer;
     u32 m_materialBufferIndex = rhi::kInvalidBindlessIndex;
     u32 m_frameBufferIndex = rhi::kInvalidBindlessIndex;
     FrameUploadRing m_frameRing;
     FrameConstants m_lastFrame{};
+    ShadowPushConstants m_shadowPush{};
 };
 
 }  // namespace spes::render

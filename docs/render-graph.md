@@ -57,7 +57,9 @@ slot.
 | `readWrite(resource, state)` | both | `ShaderRead` / `ShaderWrite` |
 | `markSideEffect()` | never cull this pass | |
 
-Depth passes pass `DepthWrite` / `DepthRead` explicitly. A typical 3D pass declares its color target with
+A `readWrite()` access supplies its own write within the pass (for example the multi-step bloom chain on
+transients), so it does not require a producer in an earlier pass. Depth passes pass `DepthWrite` /
+`DepthRead` explicitly. A typical 3D pass declares its color target with
 `write(color)` and a transient `D32Float` depth texture (sized to match the backbuffer) with
 `write(depth, rhi::ResourceState::DepthWrite)`, then attaches both to `RenderPassDesc` with
 `depthAttachment.clearDepth = 0.0f` (reverse-Z) and a pipeline with `depthTest`, `depthWrite` and

@@ -56,8 +56,9 @@ struct TextureRecord {
     u32 height = 0;
     u32 mipLevels = 1;
     u32 arrayLayers = 1;
-    u32 bindlessIndex = kInvalidBindlessIndex;      // 2D/2D-array sampled binding
-    u32 cubeBindlessIndex = kInvalidBindlessIndex;  // cube sampled binding
+    u32 bindlessIndex = kInvalidBindlessIndex;       // 2D sampled binding
+    u32 arrayBindlessIndex = kInvalidBindlessIndex;  // 2D-array sampled binding
+    u32 cubeBindlessIndex = kInvalidBindlessIndex;   // cube sampled binding
     Format format = Format::Undefined;
     TextureUsage usage = TextureUsage::None;
     VkImageAspectFlags aspect = 0;
@@ -85,6 +86,7 @@ inline constexpr u32 kFramesInFlight = 2;
 inline constexpr u32 kMaxSwapchainImages = 8;
 inline constexpr u32 kBindlessTextureCount = 2048;
 inline constexpr u32 kBindlessCubeCount = 256;
+inline constexpr u32 kBindlessArrayCount = 64;
 inline constexpr u32 kBindlessSamplerCount = 64;
 inline constexpr u32 kBindlessBufferCount = 128;
 
@@ -264,17 +266,20 @@ private:
     HandlePool<PipelineRecord, PipelineHandle> m_pipelines;
     HandlePool<SwapchainRecord, SwapchainHandle> m_swapchains;
 
-    u32 m_bindlessAllocations = 0;      // high-water mark for 2D textures
-    u32 m_bindlessCubeAllocations = 0;  // high-water mark for cube textures
+    u32 m_bindlessAllocations = 0;       // high-water mark for 2D textures
+    u32 m_bindlessArrayAllocations = 0;  // high-water mark for 2D-array textures
+    u32 m_bindlessCubeAllocations = 0;   // high-water mark for cube textures
     u32 m_bindlessSamplerAllocations = 0;
     u32 m_bindlessBufferAllocations = 0;
     std::pmr::vector<u32> m_freeTextureSlots;
+    std::pmr::vector<u32> m_freeArraySlots;
     std::pmr::vector<u32> m_freeCubeSlots;
     std::pmr::vector<u32> m_freeSamplerSlots;
     std::pmr::vector<u32> m_freeBufferSlots;
     std::pmr::vector<SubresourceView> m_subviews;  // cached per-subresource image views
     // Bindless slots are returned only once the frames that might read them have finished.
     std::pmr::vector<std::pair<u32, u64>> m_pendingTextureSlots;
+    std::pmr::vector<std::pair<u32, u64>> m_pendingArraySlots;
     std::pmr::vector<std::pair<u32, u64>> m_pendingCubeSlots;
     std::pmr::vector<std::pair<u32, u64>> m_pendingSamplerSlots;
     std::pmr::vector<std::pair<u32, u64>> m_pendingBufferSlots;

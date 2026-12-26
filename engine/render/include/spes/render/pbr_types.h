@@ -20,23 +20,32 @@ enum class TonemapOperator : u8 { ACES = 0, Reinhard = 1 };
 // on write). Exposure is in EV: exposed = color * 2^exposureEV.
 Vec3 tonemapReference(Vec3 hdr, f32 exposureEV, TonemapOperator op);
 
-// Per-frame constants, read by the PBR, skybox and tonemap shaders from a bindless storage buffer
+// Per-frame constants, read by the PBR, skybox and post shaders from a bindless storage buffer
 // (set 0, binding 3). All fields follow std430/float4 alignment so the Slang struct matches exactly.
+// renderParams.w packs the shadow flags (bit 0 = shadows enabled, bit 1 = cascade debug tint) as a u32.
 struct alignas(16) FrameConstants {
     Vec4 viewProjCols[4];     // 64 bytes: columns of the view-projection matrix
     Vec4 invViewProjCols[4];  // 64 bytes: columns of its inverse (for skybox view rays)
     Vec4 cameraPosition;      // xyz = camera position, w = environmentIntensity
     Vec4 lightDirection;      // xyz = direction toward the light, w = lightIntensity
-    Vec4 lightColor;          // rgb = linear light color, w = shadowFactor (1.0 until v0.10.0)
-    Vec4 renderParams;        // x = exposureEV, y = tonemapOperator, z = prefilteredMipCount, w = unused
-    u32 irradianceIndex;      // cube bindless index
-    u32 prefilteredIndex;     // cube bindless index
-    u32 brdfLutIndex;         // 2D bindless index
-    u32 samplerIndex;         // linear repeat sampler for materials
-    u32 skySamplerIndex;      // linear clamp sampler for the environment/skybox
+    Vec4 lightColor;          // rgb = linear light color, w = shadowFactor (written by pbr.slang)
+    Vec4 renderParams;        // x = exposureEV, y = tonemapOperator, z = prefilteredMipCount, w = flags
+    Vec4 cascadeViewProjCols[4][4];  // 256 bytes: four light-space view-projection matrices
+    Vec4 cascadePlanes[2];  // [0] = (near, s1, s2, s3), [1] = (shadowDistance, mapSize, depthBias, slopeBias)
+    Vec4 shadowParams;      // x = normalBias, y = blendFraction, z/w = unused
+    Vec4 cascadeTexelDepthScale;  // per-cascade reverse-Z depth change across one shadow texel
+    u32 shadowArrayIndex = rhi::kInvalidBindlessIndex;    // 2D-array bindless index (binding 5)
+    u32 shadowSamplerIndex = rhi::kInvalidBindlessIndex;  // clamp sampler for shadow sampling
+    u32 cascadeCount = 0;
+    u32 pad0 = 0;
+    u32 irradianceIndex;   // cube bindless index
+    u32 prefilteredIndex;  // cube bindless index
+    u32 brdfLutIndex;      // 2D bindless index
+    u32 samplerIndex;      // linear repeat sampler for materials
+    u32 skySamplerIndex;   // linear clamp sampler for the environment/skybox
     u32 pad[3] = {0, 0, 0};
 };
-static_assert(sizeof(FrameConstants) == 224, "unexpected FrameConstants size");
+static_assert(sizeof(FrameConstants) == 560, "unexpected FrameConstants size");
 
 // Per-material constants, uploaded once as an array into a bindless storage buffer.
 struct alignas(16) MaterialData {

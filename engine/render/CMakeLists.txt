@@ -1,20 +1,24 @@
 if(SPES_SLANGC_EXECUTABLE)
     set(SPES_RENDER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     spes_compile_slang(spes_render_shaders
-        SOURCES shaders/ibl.slang shaders/pbr.slang shaders/skybox.slang shaders/tonemap.slang
+        SOURCES shaders/bloom.slang shaders/fxaa.slang shaders/ibl.slang shaders/pbr.slang
+                shaders/shadows.slang shaders/skybox.slang shaders/tonemap.slang
         OUTPUT_DIR "${SPES_RENDER_SHADER_DIR}")
 endif()
 
 spes_add_module(render
     SOURCES
+        src/bloom.cpp
         src/camera.cpp
         src/checkerboard.cpp
+        src/fxaa.cpp
         src/ibl.cpp
         src/mesh.cpp
         src/model_loader.cpp
         src/pbr_renderer.cpp
         src/pbr_types.cpp
         src/render_graph.cpp
+        src/shadows.cpp
         src/upload.cpp
         src/vertex.cpp
     DEPENDS
@@ -35,4 +39,5 @@ spes_add_module_tests(render
         tests/test_camera.cpp
         tests/test_mesh.cpp
         tests/test_pbr_types.cpp
-        tests/test_render_graph.cpp)
+        tests/test_render_graph.cpp
+        tests/test_shadows_bloom.cpp)
