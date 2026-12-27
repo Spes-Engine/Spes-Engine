@@ -4,8 +4,7 @@
 struct PushConstants {
     uint textureIndex;
     uint samplerIndex;
-    uint pad0;
-    uint pad1;
+    float2 displaySize;
 };
 
 [[vk::push_constant]] PushConstants g_pc;
@@ -22,7 +21,10 @@ struct VSOutput {
 [shader("vertex")]
 VSOutput vsMain(float2 pos : POSITION0, float2 uv : TEXCOORD0, float4 color : COLOR0) {
     VSOutput output;
-    output.position = float4(pos, 0.0, 1.0);
+    // ImGui vertices are in pixel coordinates (origin top-left); Vulkan NDC has y down with
+    // (-1, -1) at the top-left, so map pixels straight to clip space.
+    const float2 ndc = pos / g_pc.displaySize * 2.0 - 1.0;
+    output.position = float4(ndc, 0.0, 1.0);
     output.uv = uv;
     output.color = color;
     return output;

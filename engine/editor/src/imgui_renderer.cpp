@@ -41,8 +41,8 @@ namespace {
 struct ImguiPushConstants {
     u32 textureIndex;
     u32 samplerIndex;
-    u32 pad0;
-    u32 pad1;
+    f32 displaySizeX;
+    f32 displaySizeY;
 };
 static_assert(sizeof(ImguiPushConstants) == 16, "unexpected ImguiPushConstants size");
 
@@ -312,8 +312,10 @@ void ImguiRenderer::draw(rhi::CommandList& commands) {
     commands.bindPipeline(m_pipeline);
     commands.bindVertexBuffer(0, frame.vertexBuffer, 0);
     commands.bindIndexBuffer(frame.indexBuffer, rhi::IndexType::Uint16, 0);
-    const ImguiPushConstants push{
-        .textureIndex = m_fontIndex, .samplerIndex = m_samplerIndex, .pad0 = 0u, .pad1 = 0u};
+    const ImguiPushConstants push{.textureIndex = m_fontIndex,
+                                  .samplerIndex = m_samplerIndex,
+                                  .displaySizeX = width,
+                                  .displaySizeY = height};
     for (const PendingDraw& pending : m_pending) {
         if (pending.clipW <= 0.0f || pending.clipH <= 0.0f) {
             continue;
