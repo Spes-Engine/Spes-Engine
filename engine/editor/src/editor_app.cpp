@@ -467,7 +467,7 @@ int runEditor(int argc, char** argv, void (*updateCamera)(render::Camera&, const
             }
 
             const f32 dt = options.maxFrames > 0 ? kFixedDt : static_cast<f32>(std::min(timer.tick(), 0.1));
-            if (options.maxFrames == 0 && viewportFocused && updateCamera != nullptr) {
+            if (options.maxFrames == 0 && (viewportFocused || viewportHovered) && updateCamera != nullptr) {
                 updateCamera(camera, input, dt);
             }
             input.endFrame();
@@ -542,13 +542,14 @@ int runEditor(int argc, char** argv, void (*updateCamera)(render::Camera&, const
 
             ImGui::SetNextWindowPos(ImVec2(viewportX, viewportY), ImGuiCond_Always);
             ImGui::SetNextWindowSize(ImVec2(viewportW, viewportH), ImGuiCond_Always);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
             ImGui::Begin("Viewport", nullptr,
                          ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                              ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
                              ImGuiWindowFlags_NoBackground);
             viewportHovered = ImGui::IsWindowHovered();
             viewportFocused = ImGui::IsWindowFocused();
-            if (viewport.matches(pixelWidth, pixelHeight)) {
+            if (viewport.matches(static_cast<u32>(viewportW), static_cast<u32>(viewportH))) {
                 ImGui::Image(static_cast<ImTextureID>(viewport.displayIndex), ImVec2(viewportW, viewportH));
             }
 
@@ -629,6 +630,7 @@ int runEditor(int argc, char** argv, void (*updateCamera)(render::Camera&, const
                 }
             }
             ImGui::End();
+            ImGui::PopStyleVar();
 
             ImGui::SetNextWindowPos(ImVec2(static_cast<f32>(pixelWidth) - rightWidth, menuHeight),
                                     ImGuiCond_Always);
