@@ -28,7 +28,7 @@ Vec2 projectPoint(Vec3 world, const Mat4& viewProj, f32 originX, f32 originY, f3
     }
     const f32 ndcX = clip.x / clip.w;
     const f32 ndcY = clip.y / clip.w;
-    return Vec2(originX + (ndcX * 0.5f + 0.5f) * sizeX, originY + (0.5f - ndcY * 0.5f) * sizeY);
+    return Vec2(originX + (ndcX * 0.5f + 0.5f) * sizeX, originY + (ndcY * 0.5f + 0.5f) * sizeY);
 }
 
 }  // namespace

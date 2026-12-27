@@ -35,6 +35,15 @@ TEST_CASE("ray versus AABB hit, parallel miss and nearest of two boxes") {
     CHECK(hit.distance == doctest::Approx(4.5f));
 }
 
+TEST_CASE("gizmo handles project with Vulkan NDC y-down (positive clip y is lower on screen)") {
+    const scene::Transform transform;
+    GizmoHandle handles[3];
+    projectGizmoHandles(transform, Mat4(), 100.0f, 50.0f, 200.0f, 100.0f, handles);
+    CHECK(handles[0].screenX == doctest::Approx(300.0f));  // +X endpoint: clip x = 1
+    CHECK(handles[0].screenY == doctest::Approx(100.0f));
+    CHECK(handles[1].screenY == doctest::Approx(150.0f));  // +Y endpoint: clip y = 1 -> bottom edge
+}
+
 TEST_CASE("gizmo rotation snaps to 15 degrees with Shift and translation to 0.25 units") {
     CHECK(snapAngle(radians(22.0f), false) == doctest::Approx(radians(22.0f)));
     CHECK(snapAngle(radians(22.0f), true) == doctest::Approx(radians(15.0f)));

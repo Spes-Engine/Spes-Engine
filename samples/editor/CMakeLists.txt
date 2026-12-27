@@ -4,7 +4,7 @@ add_executable(spes_editor_exe main.cpp)
 set_target_properties(spes_editor_exe PROPERTIES OUTPUT_NAME "spes_editor" FOLDER "samples")
 target_include_directories(spes_editor_exe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../common")
 target_link_libraries(spes_editor_exe PRIVATE spes::editor spes::platform spes::core)
-target_compile_definitions(spes_editor_exe PRIVATE
+target_compile_definitions(spes_editor PRIVATE
     "SPES_EDITOR_GAMEPLAY_PATH=\"$<TARGET_FILE:spes_gameplay>\"")
 spes_apply_test_options(spes_editor_exe)
 add_dependencies(spes_editor_exe spes_gameplay)

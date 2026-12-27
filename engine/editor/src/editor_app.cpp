@@ -472,9 +472,11 @@ int runEditor(int argc, char** argv, void (*updateCamera)(render::Camera&, const
             }
             input.endFrame();
 
-            gameplay.update(dt);
-            if (const Result<void> reloaded = gameplay.pollReload(dt); !reloaded) {
-                SPES_LOG_ERROR("editor", "gameplay reload failed: %s", reloaded.error().message);
+            if (gameplay.loaded()) {
+                gameplay.update(dt);
+                if (const Result<void> reloaded = gameplay.pollReload(dt); !reloaded) {
+                    SPES_LOG_ERROR("editor", "gameplay reload failed: %s", reloaded.error().message);
+                }
             }
 
             io.DisplaySize = ImVec2(static_cast<f32>(pixelWidth), static_cast<f32>(pixelHeight));
@@ -565,7 +567,7 @@ int runEditor(int argc, char** argv, void (*updateCamera)(render::Camera&, const
                     const f32 gizmoOriginX =
                         viewportX + (originClip.x / originClip.w * 0.5f + 0.5f) * viewportW;
                     const f32 gizmoOriginY =
-                        viewportY + (0.5f - originClip.y / originClip.w * 0.5f) * viewportH;
+                        viewportY + (originClip.y / originClip.w * 0.5f + 0.5f) * viewportH;
                     const u32 axisColors[3] = {0xFF6666FFu, 0xFF66FF66u, 0xFFFF6666u};
                     ImDrawList* drawList = ImGui::GetForegroundDrawList();
                     for (u32 axis = 0; axis < 3u; ++axis) {
@@ -595,7 +597,7 @@ int runEditor(int argc, char** argv, void (*updateCamera)(render::Camera&, const
                             drag.originX =
                                 viewportX + (originClip.x / originClip.w * 0.5f + 0.5f) * viewportW;
                             drag.originY =
-                                viewportY + (0.5f - originClip.y / originClip.w * 0.5f) * viewportH;
+                                viewportY + (originClip.y / originClip.w * 0.5f + 0.5f) * viewportH;
                             drag.startAngle = std::atan2(mouseY - drag.originY, mouseX - drag.originX);
                             const u32 axisIndex = static_cast<u32>(axis) - 1u;
                             const f32 dx = handles[axisIndex].screenX - drag.originX;
@@ -606,7 +608,7 @@ int runEditor(int argc, char** argv, void (*updateCamera)(render::Camera&, const
                         }
                     } else {
                         const f32 ndcX = ((mouseX - viewportX) / viewportW) * 2.0f - 1.0f;
-                        const f32 ndcY = 1.0f - ((mouseY - viewportY) / viewportH) * 2.0f;
+                        const f32 ndcY = ((mouseY - viewportY) / viewportH) * 2.0f - 1.0f;
                         const Ray ray = rayFromScreen(ndcX, ndcY, invViewProj, camera.position);
                         const SelectionHit hit = pickEntity(ray, world);
                         selected = hit.hit ? hit.entity : scene::Entity{};
