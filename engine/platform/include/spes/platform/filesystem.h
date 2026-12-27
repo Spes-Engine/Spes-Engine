@@ -27,6 +27,10 @@ bool pathExists(std::string_view path);
 // Size in bytes. Fails with NotFound for a missing path and IoError for a directory.
 Result<u64> fileSizeBytes(std::string_view path);
 
+// Raw modification timestamp from the filesystem clock (opaque units, comparable for equality and
+// ordering). Used by the gameplay hot-reload poller; fails with NotFound for a missing path.
+Result<u64> fileModifiedTime(std::string_view path);
+
 // Reads a whole file into `outData`, replacing its previous contents. The caller owns the
 // buffer (and its pmr resource) so lifetimes stay obvious: construct it with an engine
 // AllocatorResource to allocate through an engine Allocator (see docs/core-conventions.md).

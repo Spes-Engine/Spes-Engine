@@ -19,10 +19,11 @@ ALLOWED_DEPENDENCIES = {
     "rhi_vulkan": {"core", "math", "rhi"},
     "shader": {"core"},
     "assets": {"core", "math", "platform"},
-    "scene": {"core", "math"},
+    "scene": {"core", "math", "platform"},
     "render": {"core", "math", "rhi", "assets", "shader"},
     "runtime": {"core", "math", "platform", "rhi", "render", "assets", "scene"},
     "capi": {"core", "math", "platform", "rhi", "render", "assets", "scene", "runtime"},
+    "editor": {"core", "math", "platform", "rhi", "rhi_vulkan", "render", "assets", "scene", "runtime", "shader"},
 }
 
 SOURCE_SUFFIXES = {".h", ".hpp", ".inl", ".cpp", ".cc", ".cxx", ".in"}

@@ -13,6 +13,7 @@ Every dependency must be permissively licensed and pinned to an exact version
 | Slang (`slangc`) | Downloaded at configure time by `cmake/SpesSlang.cmake` (exact release URL + `SHA256=` hash). A build tool only: it compiles shaders and is never shipped. | v2026.24.2 | Apache-2.0 WITH LLVM-exception |
 | cgltf | Vendored in `engine/assets/third_party/cgltf.h` (single header, compiled by `src/cgltf_impl.cpp`) | 1.15 | MIT |
 | stb_image | Vendored in `engine/assets/third_party/stb_image.h` (single header, compiled by `src/stb_image_impl.cpp`) | v2.34 | Public domain / MIT |
+| Dear ImGui | Fetched at configure time by `engine/editor/CMakeLists.txt` (exact tarball URL + `SHA256=` hash, compiled in its own warnings-off static library) | 1.92.4 | MIT |
 
 SDL3 is not committed to this repository; CMake downloads and hash-verifies
 `SDL3-3.4.22.tar.gz` on first configure. Its license text ships inside that
@@ -42,3 +43,12 @@ parsing and PNG/JPEG decoding. Their SHA-256 hashes are pinned here so updates a
 
 Each is compiled in its own translation unit with compiler warnings disabled (like `vma_impl.cpp`),
 so upstream C code does not fail our strict warning flags.
+
+## Dear ImGui
+
+`engine/editor/CMakeLists.txt` downloads `imgui-1.92.4.tar.gz` and verifies its SHA-256
+(`0e175d4d941112532549b418ced0bd546abe9024ecb9b5f431f8a67a2197b0ba`). Only `imgui.cpp`,
+`imgui_draw.cpp`, `imgui_tables.cpp` and `imgui_widgets.cpp` are built, as `spes_imgui_lib` with
+warnings disabled. Its license ships in the upstream archive (`LICENSE.txt`). The editor renders
+ImGui draw data through `engine/editor/src/imgui_renderer.cpp` on the engine RHI; no ImGui Vulkan
+backend is used.

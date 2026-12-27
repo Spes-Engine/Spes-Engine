@@ -4,7 +4,7 @@
 
 **Spes Engine** is an open-source, cross-platform game engine focused on realistic real-time graphics, fast iteration, and freedom for developers to choose their own language and workflow.
 
-**Status: pre-alpha foundation (v0.10.1).** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, the render graph, the glTF importer and content-addressed asset database exist and are tested on Windows and Linux; `samples/cube` renders a lit, textured cube with depth testing and a fly camera, `samples/model` renders an imported glTF model, and `samples/pbr` renders PBR materials under image-based lighting with cascaded sun shadows, bloom, HDR tonemapping and FXAA. This document describes where the project is headed and the decisions already made.
+**Status: pre-alpha foundation (v0.11.0).** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, the render graph, the glTF importer and content-addressed asset database exist and are tested on Windows and Linux; `samples/cube` renders a lit, textured cube with depth testing and a fly camera, `samples/model` renders an imported glTF model, and `samples/pbr` renders PBR materials under image-based lighting with cascaded sun shadows, bloom, HDR tonemapping and FXAA. This document describes where the project is headed and the decisions already made.
 
 ---
 
@@ -125,17 +125,17 @@ cmake/
 
 ## Roadmap
 
-### Milestone 0: Planning *(current)*
+### Milestone 0: Planning
 
 - [x] Core language, scripting approach, license, platforms
 - [x] Renderer scope and shader language
 - [x] Repository structure and architecture rules
 - [x] Project name
-- [ ] Reserve GitHub organization, domains, and package names
+- [x] Reserve GitHub organization (repository is live); domains and package names still open
 - [ ] Naming and code-style conventions finalized
-- [ ] `CONTRIBUTING.md` with the DCO process
+- [x] `CONTRIBUTING.md` with the DCO process
 
-### Milestone 1: Walkable lit scene with hot-reloaded gameplay
+### Milestone 1: Walkable lit scene with hot-reloaded gameplay *(complete)*
 
 **Targets:** Windows and Linux.
 **Success criterion:** open a scene, walk around it, edit C++ gameplay code, and see the change applied in about a second or two without restarting.
@@ -151,7 +151,7 @@ cmake/
 - [x] RHI interface and Vulkan backend: device, buffers, textures, shaders, pipelines, command lists (headless)
 - [x] Swapchain and presentation: native window handles, frames in flight, resizing, deferred destruction, triangle sample
 - [x] Slang integration: shaders compiled to SPIR-V at build time
-- [ ] Shader reflection and hot reload (`engine/shader` has compile, cache, minimal reflection and a hot-reload building block, see `docs/shaders.md`; not wired into the renderer yet)
+- [ ] Shader reflection and hot reload (deferred to Milestone 2/3; `engine/shader` has compile, cache, minimal reflection and a hot-reload building block, see `docs/shaders.md`)
 - [x] Render graph v1: imported and transient resources, culling, automatic transitions, transient texture pool (see `docs/render-graph.md`)
 - [x] Triangle → textured mesh → camera (bindless samplers/textures, mipmaps, reverse-Z depth, fly camera, `samples/cube`)
 
@@ -166,16 +166,47 @@ cmake/
 - [x] Basic post-processing: bloom and anti-aliasing (HDR bloom + FXAA; TAA is the next AA step)
 
 **Phase E: Gameplay and tooling**
-- [ ] ECS core
-- [ ] C++ gameplay module loading with hot reload
-- [ ] Minimal editor viewport (Dear ImGui): fly camera, selection, transform gizmo, scene hierarchy
+- [x] ECS core with a readable scene file format (`engine/scene`, see `docs/ecs.md`)
+- [x] C++ gameplay module loading with hot reload (`engine/runtime`, see `docs/hot-reload.md`)
+- [x] Minimal editor viewport (Dear ImGui): fly camera, selection, transform gizmo, scene hierarchy (`engine/editor`, `samples/editor`, see `docs/editor.md`)
 
 ### Milestone 2: More platforms and GPU-driven rendering
 
-- [ ] Metal backend (macOS)
-- [ ] Android support
-- [ ] Platform layer hardened against the new targets
-- [ ] Meshlet-based geometry and GPU culling, with mesh shaders where supported and a compute fallback
+**Goal:** the renderer stops submitting work one draw at a time. The GPU culls and draws geometry itself, and the engine runs on Android and macOS. Each release below is a single handoff brief (see `HANDOFF-v0.12.0.md` and later).
+
+**Testing reality:** Windows and Linux are tested through CI (lavapipe). Android and macOS builds are tested in CI, but real hardware is not tested unless noted. Each release says what was not verified.
+
+#### 0.12.0: Compute and GPU-driven culling foundation
+- [ ] Compute pipelines and dispatch in the RHI (storage buffers and images, pipeline barriers)
+- [ ] Indirect draw buffers (`drawIndexedIndirect`, `drawIndexedIndirectCount` when available)
+- [ ] Frustum culling on the GPU, writing visible draw commands
+- [ ] Render graph: compute passes and indirect-draw resources
+- [ ] Tests on lavapipe; zero validation errors
+
+#### 0.13.0: Meshlets, mesh shaders, and a compute fallback
+- [ ] Meshlet generation in the asset pipeline (mesh format bump, importer version bump)
+- [ ] Meshlet culling (cone and bounding sphere) in compute
+- [ ] Mesh shader path (`VK_EXT_mesh_shader`), selected at runtime when the device supports it
+- [ ] Compute-driven fallback for devices without mesh shaders (the same visibility result)
+- [ ] Tests: both paths render the same image; the mesh shader path is tested only where the device supports it
+
+#### 0.14.0: Android
+- [ ] Android surface creation (`ANativeWindow`) in the Vulkan backend
+- [ ] SDL3 Android integration and an Android sample project (Gradle, NDK)
+- [ ] Platform layer hardened for touch input, lifecycle (pause and resume), and window size changes
+- [ ] CI builds the Android sample
+- [ ] Not verified on device unless the owner tests it
+
+#### 0.15.0: macOS and Metal
+- [ ] Metal backend implementing the RHI (MoltenVK is not used)
+- [ ] Descriptor model adapted from the bindless Vulkan design (argument buffers)
+- [ ] Platform layer hardened for macOS (Retina scaling, Cocoa events)
+- [ ] CI builds and runs the macOS samples where a runner supports it
+- [ ] Requires a Mac for testing: delivered as "builds, untested on hardware" unless tested
+
+#### Milestone 2 done when
+- The cube and PBR samples run on Windows, Linux, Android, and macOS (with the caveats above stated in the release notes)
+- Culling and meshlet rendering are on by default where supported, with the compute fallback as the baseline
 
 ### Milestone 3: Features and richer editor
 
@@ -250,6 +281,11 @@ To view an imported model, pass the same root and the model's asset name to
 Run `build/<preset>/samples/pbr/spes_sample_pbr` for a grid of PBR spheres under the procedural sky with cascaded sun shadows, bloom and FXAA. `--model=<name> --assets=<asset-root>` shows an imported glTF model instead, and `--environment=<file.hdr>` loads an HDR environment. Keys: fly camera (WASD + right-drag), `[` / `]` exposure, `T` cycles the tonemap operator, `Left`/`Right`/`Up`/`Down` sun direction, `C` cascade tint, `V` shadows on/off, `B` bloom intensity, `F` FXAA on/off, `Esc` quit.
 Its smoke test imports `tests/data/test_quad.gltf` with `assetc` at build time and runs a few
 deterministic frames; see `docs/assets.md` for the storage layout and formats.
+
+Run `build/<preset>/samples/editor/spes_editor` for the minimal editor (viewport, hierarchy, transform
+gizmo, log, scene Save/Load and C++ gameplay hot reload). It loads `samples/editor/gameplay/spes_gameplay`
+by default; use `--scene=<path>`, `--gameplay=<path>` and `--frames=N` (deterministic smoke mode, used
+by CTest). See `docs/editor.md`, `docs/ecs.md` and `docs/hot-reload.md`.
 
 The graphics tests need a Vulkan 1.3 device. Without one they skip themselves, and setting `SPES_REQUIRE_GPU=1` turns a missing device into a failure. On Linux machines without a GPU, a software driver works: `sudo apt install mesa-vulkan-drivers libvulkan1 vulkan-validationlayers` (CI does exactly this).
 

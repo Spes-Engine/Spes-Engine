@@ -71,6 +71,19 @@ Result<u64> fileSizeBytes(std::string_view path) {
     return static_cast<u64>(size);
 }
 
+Result<u64> fileModifiedTime(std::string_view path) {
+    const fs::path nativePath = pathFromUtf8(path);
+    std::error_code error;
+    if (!fs::is_regular_file(nativePath, error)) {
+        return error ? ioError("failed to stat file") : notFoundError();
+    }
+    const auto stamp = fs::last_write_time(nativePath, error);
+    if (error) {
+        return ioError("failed to read file modification time");
+    }
+    return static_cast<u64>(stamp.time_since_epoch().count());
+}
+
 Result<void> readFileBytes(std::string_view path, std::pmr::vector<u8>& outData) {
     const Result<u64> size = fileSizeBytes(path);
     if (!size) {
