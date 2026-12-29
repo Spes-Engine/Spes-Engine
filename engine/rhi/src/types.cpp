@@ -108,6 +108,8 @@ const char* resourceStateName(ResourceState state) {
         return "ShaderRead";
     case ResourceState::ShaderWrite:
         return "ShaderWrite";
+    case ResourceState::IndirectArgument:
+        return "IndirectArgument";
     case ResourceState::RenderTarget:
         return "RenderTarget";
     case ResourceState::DepthWrite:

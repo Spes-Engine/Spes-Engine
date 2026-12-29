@@ -70,10 +70,19 @@ Result<PbrRendererPtr> PbrRenderer::create(rhi::Device& device, const PbrRendere
         device.destroyShader(tonemapShader.value());
         return shadowShader.error();
     }
+    Result<rhi::ShaderHandle> cullShader = loadRenderShader(device, "cull", "cull_shader");
+    if (!cullShader) {
+        device.destroyShader(pbrShader.value());
+        device.destroyShader(skyShader.value());
+        device.destroyShader(tonemapShader.value());
+        device.destroyShader(shadowShader.value());
+        return cullShader.error();
+    }
     renderer->m_pbrShader = pbrShader.value();
     renderer->m_skyShader = skyShader.value();
     renderer->m_tonemapShader = tonemapShader.value();
     renderer->m_shadowShader = shadowShader.value();
+    renderer->m_cullShader = cullShader.value();
 
     rhi::GraphicsPipelineDesc pbrDesc;
     pbrDesc.vertexShader = renderer->m_pbrShader;
@@ -150,10 +159,24 @@ Result<PbrRendererPtr> PbrRenderer::create(rhi::Device& device, const PbrRendere
         device.destroyPipeline(tonemapPipeline.value());
         return shadowPipeline.error();
     }
+    const Result<rhi::PipelineHandle> cullPipeline = device.createComputePipeline(
+        {.computeShader = renderer->m_cullShader,
+         .entry = "main",  // Slang names a lone compute entry point "main" in SPIR-V
+         .pushConstantBytes = sizeof(CullPushConstants),
+         .debugName = "gpu_frustum_cull"});
+    if (!cullPipeline) {
+        device.destroyPipeline(pbrPipeline.value());
+        device.destroyPipeline(skyPipeline.value());
+        device.destroyPipeline(tonemapPipeline.value());
+        device.destroyPipeline(shadowPipeline.value());
+        return cullPipeline.error();
+    }
     renderer->m_pbrPipeline = pbrPipeline.value();
     renderer->m_skyPipeline = skyPipeline.value();
     renderer->m_tonemapPipeline = tonemapPipeline.value();
     renderer->m_shadowPipeline = shadowPipeline.value();
+    renderer->m_cullPipeline = cullPipeline.value();
+    renderer->m_options = desc.options;
 
     if (!desc.materials.empty()) {
         const usize sizeBytes = desc.materials.size() * sizeof(MaterialData);
@@ -172,11 +195,13 @@ Result<PbrRendererPtr> PbrRenderer::create(rhi::Device& device, const PbrRendere
 }
 
 PbrRenderer::PbrRenderer(rhi::Device& device, const PbrRendererDesc& desc)
-    : m_device(device), m_desc(desc), m_frameRing(device) {}
+    : m_device(device), m_desc(desc), m_options(desc.options), m_frameRing(device) {}
 
 PbrRenderer::~PbrRenderer() {
     if (m_materialBuffer.isValid())
         m_device.destroyBuffer(m_materialBuffer);
+    if (m_cullPipeline.isValid())
+        m_device.destroyPipeline(m_cullPipeline);
     if (m_shadowPipeline.isValid())
         m_device.destroyPipeline(m_shadowPipeline);
     if (m_tonemapPipeline.isValid())
@@ -185,6 +210,8 @@ PbrRenderer::~PbrRenderer() {
         m_device.destroyPipeline(m_skyPipeline);
     if (m_pbrPipeline.isValid())
         m_device.destroyPipeline(m_pbrPipeline);
+    if (m_cullShader.isValid())
+        m_device.destroyShader(m_cullShader);
     if (m_shadowShader.isValid())
         m_device.destroyShader(m_shadowShader);
     if (m_tonemapShader.isValid())
@@ -272,6 +299,59 @@ void PbrRenderer::drawMesh(rhi::CommandList& commands, const Mesh& mesh, u32 mat
     commands.bindIndexBuffer(mesh.indexBuffer, rhi::IndexType::Uint32, 0);
     commands.setPushConstants(&pc, sizeof(pc));
     commands.drawIndexed(mesh.indexCount, 1, 0, 0, 0);
+}
+
+void PbrRenderer::clearCullBuffers(rhi::CommandList& commands, rhi::BufferHandle countBuffer,
+                                   rhi::BufferHandle commandBuffer) {
+    commands.clearBuffer(countBuffer, 0);
+    commands.clearBuffer(commandBuffer, 0);
+}
+
+void PbrRenderer::cullInstances(rhi::CommandList& commands, const GpuInstances& instances,
+                                const FrustumPlanes& frustum) {
+    if (instances.instanceCount() == 0) {
+        return;
+    }
+    CullPushConstants pc{};
+    pc.instanceCount = instances.instanceCount();
+    pc.instanceBufferIndex = instances.instanceBufferIndex();
+    pc.meshBufferIndex = instances.meshBufferIndex();
+    pc.commandBufferIndex = instances.commandBufferIndex();
+    pc.countBufferIndex = instances.countBufferIndex();
+    pc.frustum = frustum;
+    commands.bindComputePipeline(m_cullPipeline);
+    commands.setPushConstants(&pc, sizeof(pc));
+    const u32 groups = (pc.instanceCount + kCullWorkgroupSize - 1u) / kCullWorkgroupSize;
+    commands.dispatch(groups, 1, 1);
+}
+
+void PbrRenderer::drawInstancesIndirect(rhi::CommandList& commands, const GpuInstances& instances) {
+    if (instances.instanceCount() == 0) {
+        return;
+    }
+    PbrPushConstants pc{};
+    pc.frameBufferIndex = m_frameBufferIndex;
+    pc.materialBufferIndex = m_materialBufferIndex;
+    pc.flags = 4u;  // instanced: read transform, material and flags from the GPU instance buffer
+    pc.instanceBufferIndex = instances.instanceBufferIndex();
+
+    const Mesh& merged = instances.mergedMesh();
+    commands.bindPipeline(m_pbrPipeline);
+    commands.bindVertexBuffer(0, merged.vertexBuffer, 0);
+    commands.bindIndexBuffer(merged.indexBuffer, rhi::IndexType::Uint32, 0);
+    commands.setPushConstants(&pc, sizeof(pc));
+
+    constexpr u32 kStride = sizeof(rhi::DrawIndexedIndirectCommand);
+    if (gpuCullingCountDriven()) {
+        commands.drawIndexedIndirectCount(instances.commandBuffer(), 0, instances.countBuffer(), 0,
+                                          instances.instanceCount(), kStride);
+    } else {
+        // Zeroed command slots are no-op draws (indexCount = instanceCount = 0).
+        for (u32 i = 0; i < instances.instanceCount(); ++i) {
+            commands.drawIndexedIndirect(instances.commandBuffer(), static_cast<usize>(i) * kStride, 1,
+                                         kStride);
+        }
+    }
 }
 
 void PbrRenderer::endScene(rhi::CommandList& commands) {

@@ -1,5 +1,5 @@
 spes_compile_slang(spes_sample_cube_shaders
-    SOURCES shaders/mesh.slang
+    SOURCES shaders/mesh.slang shaders/mesh_instanced.slang
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 
 add_executable(spes_sample_cube main.cpp)

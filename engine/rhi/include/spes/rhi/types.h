@@ -103,6 +103,7 @@ enum class BufferUsage : u8 {
     Storage = 1u << 3,
     CopySource = 1u << 4,
     CopyDest = 1u << 5,
+    Indirect = 1u << 6,
 };
 template <> struct EnableFlags<BufferUsage> : std::true_type {};
 
@@ -170,10 +171,11 @@ enum class ResourceState : u8 {
     ConstantBuffer,  // buffers only
     ShaderRead,
     ShaderWrite,
-    RenderTarget,  // textures only
-    DepthWrite,    // textures only
-    DepthRead,     // textures only
-    Present,       // textures only
+    IndirectArgument,  // buffers only: read by indirect draw/dispatch commands
+    RenderTarget,      // textures only
+    DepthWrite,        // textures only
+    DepthRead,         // textures only
+    Present,           // textures only
 };
 
 const char* resourceStateName(ResourceState state);
@@ -238,6 +240,25 @@ struct GraphicsPipelineDesc {
     u32 pushConstantBytes = 0;  // at most kMaxPushConstantBytes, a multiple of 4
     const char* debugName = nullptr;
 };
+
+// A compute pipeline shares the global bindless set 0 with graphics pipelines, plus push constants.
+struct ComputePipelineDesc {
+    ShaderHandle computeShader;
+    const char* entry = "main";  // Slang emits a lone compute entry point as "main" in SPIR-V
+    u32 pushConstantBytes = 0;   // at most kMaxPushConstantBytes, a multiple of 4
+    const char* debugName = nullptr;
+};
+
+// Vulkan-compatible 20-byte indirect index draw command written by compute shaders into an indirect
+// buffer. `firstInstance` is also visible to the vertex shader as SV_InstanceID.
+struct DrawIndexedIndirectCommand {
+    u32 indexCount = 0;
+    u32 instanceCount = 0;
+    u32 firstIndex = 0;
+    i32 vertexOffset = 0;
+    u32 firstInstance = 0;
+};
+static_assert(sizeof(DrawIndexedIndirectCommand) == 20, "unexpected indirect command size");
 
 // ---- Presentation ----------------------------------------------------------------------------------
 

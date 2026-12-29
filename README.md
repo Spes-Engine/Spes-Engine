@@ -177,11 +177,11 @@ cmake/
 **Testing reality:** Windows and Linux are tested through CI (lavapipe). Android and macOS builds are tested in CI, but real hardware is not tested unless noted. Each release says what was not verified.
 
 #### 0.12.0: Compute and GPU-driven culling foundation
-- [ ] Compute pipelines and dispatch in the RHI (storage buffers and images, pipeline barriers)
-- [ ] Indirect draw buffers (`drawIndexedIndirect`, `drawIndexedIndirectCount` when available)
-- [ ] Frustum culling on the GPU, writing visible draw commands
-- [ ] Render graph: compute passes and indirect-draw resources
-- [ ] Tests on lavapipe; zero validation errors
+- [x] Compute pipelines and dispatch in the RHI (storage buffers and images, pipeline barriers)
+- [x] Indirect draw buffers (`drawIndexedIndirect`, `drawIndexedIndirectCount` when available)
+- [x] Frustum culling on the GPU, writing visible draw commands
+- [x] Render graph: compute passes and indirect-draw resources
+- [x] Tests on lavapipe; zero validation errors
 
 #### 0.13.0: Meshlets, mesh shaders, and a compute fallback
 - [ ] Meshlet generation in the asset pipeline (mesh format bump, importer version bump)

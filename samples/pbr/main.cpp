@@ -11,7 +11,8 @@
 //   --dump-graph        print the render graph's debug description for the first frame
 //
 // Controls (when --frames is not set): the fly camera from samples/common/fly_camera.h,
-// '[' / ']' adjust exposure in EV steps, 'T' cycles the tonemap operator, Esc quits.
+// '[' / ']' adjust exposure in EV steps, 'T' cycles the tonemap operator, 'G' toggles GPU frustum
+// culling (count-driven vs CPU draws), Esc quits.
 // Exit codes: 0 success, 1 failure, 77 skipped (no window system or no Vulkan device; set
 // SPES_REQUIRE_GPU=1 to make that a failure).
 #include <algorithm>
@@ -37,7 +38,9 @@
 #include "spes/platform/timing.h"
 #include "spes/platform/window.h"
 #include "spes/render/bloom.h"
+#include "spes/render/frustum_culling.h"
 #include "spes/render/fxaa.h"
+#include "spes/render/gpu_instances.h"
 #include "spes/render/ibl.h"
 #include "spes/render/mesh.h"
 #include "spes/render/model_loader.h"
@@ -51,15 +54,21 @@ using namespace spes;
 namespace {
 
 constexpr int kExitSkipped = 77;
-constexpr u32 kGridColumns = 6;
-constexpr u32 kGridRows = 6;
-constexpr f32 kSphereRadius = 0.62f;
-constexpr f32 kGridSpacing = 1.6f;
+constexpr u32 kGridColumns = 64;
+constexpr u32 kGridRows = 64;
+constexpr u32 kMaterialColumns = 6;
+constexpr u32 kMaterialRows = 6;
+constexpr f32 kSphereRadius = 0.34f;
+constexpr f32 kGridSpacing = 0.9f;
+constexpr f32 kGroundHalfExtent = 40.0f;
 
 struct DrawItem {
     Mat4 world;
+    u32 meshIndex = 0;
     u32 materialIndex = 0;
     u32 flags = 0;
+    Vec3 localCenter{0.0f, 0.0f, 0.0f};
+    f32 localRadius = 0.0f;
 };
 
 bool envIsSet(const char* name) {
@@ -156,6 +165,10 @@ Result<void> buildModelMaterials(rhi::Device& device, const assets::AssetDatabas
     if (samplerIndex == rhi::kInvalidBindlessIndex) {
         return makeError(ErrorCode::OutOfRange, "model sampler has no bindless index");
     }
+    const Vec3 localCenter((model.bounds.min.x + model.bounds.max.x) * 0.5f,
+                           (model.bounds.min.y + model.bounds.max.y) * 0.5f,
+                           (model.bounds.min.z + model.bounds.max.z) * 0.5f);
+    const f32 localRadius = length(model.bounds.max - model.bounds.min) * 0.5f;
     std::unordered_map<assets::AssetId, u32> materialSlots;
     items.reserve(model.instances.size());
     for (usize i = 0; i < model.instances.size(); ++i) {
@@ -163,7 +176,8 @@ Result<void> buildModelMaterials(rhi::Device& device, const assets::AssetDatabas
         u32 slot = 0;
         if (auto it = materialSlots.find(id); it != materialSlots.end()) {
             slot = it->second;
-            items.push_back({loaded.instances[i].world, slot, 0});
+            items.push_back(
+                {loaded.instances[i].world, static_cast<u32>(i), slot, 0, localCenter, localRadius});
             continue;
         }
         render::MaterialData data{};
@@ -220,7 +234,8 @@ Result<void> buildModelMaterials(rhi::Device& device, const assets::AssetDatabas
         slot = static_cast<u32>(materials.size());
         materialSlots.emplace(id, slot);
         materials.push_back(data);
-        items.push_back({loaded.instances[i].world, slot, flags});
+        items.push_back(
+            {loaded.instances[i].world, static_cast<u32>(i), slot, flags, localCenter, localRadius});
     }
     return Result<void>{};
 }
@@ -361,6 +376,7 @@ int main(int argc, char** argv) {
 
         render::Mesh sphereMesh;
         render::Mesh groundMesh;
+        std::vector<render::MeshData> instanceMeshes;
         std::vector<rhi::TextureHandle> ownedTextures;
         std::vector<render::MaterialData> materials;
         std::vector<DrawItem> items;
@@ -368,7 +384,10 @@ int main(int argc, char** argv) {
         assets::ModelAsset modelData(&resource);
         assets::AssetDatabase db(assetsRoot, &resource);
         if (exitCode == 0 && modelName.empty()) {
-            const render::MeshData sphereData = render::createSphereMeshData(kSphereRadius, 48, 32, resource);
+            const render::MeshData sphereData = render::createSphereMeshData(kSphereRadius, 16, 12, resource);
+            const render::MeshData groundData = render::createPlaneMeshData(kGroundHalfExtent, resource);
+            instanceMeshes.push_back(groundData);
+            instanceMeshes.push_back(sphereData);
             auto uploaded = render::uploadMesh(device, sphereData, "pbr_sphere");
             if (!uploaded) {
                 SPES_LOG_ERROR("sample", "uploadMesh failed: %s", uploaded.error().message);
@@ -376,38 +395,46 @@ int main(int argc, char** argv) {
             } else {
                 sphereMesh = uploaded.value();
             }
-            auto groundUploaded =
-                render::uploadMesh(device, render::createPlaneMeshData(16.0f, resource), "pbr_ground");
+            auto groundUploaded = render::uploadMesh(device, groundData, "pbr_ground");
             if (!groundUploaded) {
                 SPES_LOG_ERROR("sample", "uploadMesh(ground) failed: %s", groundUploaded.error().message);
                 exitCode = 1;
             } else {
                 groundMesh = groundUploaded.value();
             }
-            materials.reserve(static_cast<usize>(kGridColumns) * kGridRows + 1u);
+            materials.reserve(kMaterialRows * kMaterialColumns + 1u);
             items.reserve(static_cast<usize>(kGridColumns) * kGridRows + 1u);
             // Matte ground below the sphere grid so the sun's cascade shadows are easy to see.
             render::MaterialData ground{};
             ground.baseColorFactor = Vec4(0.38f, 0.39f, 0.42f, 1.0f);
             ground.emissiveFactorStrength = Vec4(0.0f, 0.0f, 0.0f, 1.0f);
             ground.params = Vec4(0.0f, 0.9f, 1.0f, static_cast<f32>(materialSamplerIndex));
-            items.push_back({translation(Vec3(0.0f, -4.8f, 0.0f)), static_cast<u32>(materials.size()), 0});
             materials.push_back(ground);
+            items.push_back({translation(Vec3(-kGroundHalfExtent * 0.5f, -4.8f, kGroundHalfExtent * 0.5f)),
+                             0u, 0u, 0u, Vec3(kGroundHalfExtent * 0.5f, 0.0f, -kGroundHalfExtent * 0.5f),
+                             kGroundHalfExtent * 0.72f});
+            for (u32 row = 0; row < kMaterialRows; ++row) {
+                const f32 roughness = 0.05f + 0.95f * static_cast<f32>(row) / (kMaterialRows - 1u);
+                for (u32 col = 0; col < kMaterialColumns; ++col) {
+                    const f32 metallic = static_cast<f32>(col) / (kMaterialColumns - 1u);
+                    render::MaterialData mat{};
+                    mat.baseColorFactor = Vec4(0.85f, 0.85f, 0.85f, 0.5f);
+                    mat.emissiveFactorStrength = Vec4(0.0f, 0.0f, 0.0f, 1.0f);
+                    mat.params = Vec4(metallic, roughness, 1.0f, static_cast<f32>(materialSamplerIndex));
+                    materials.push_back(mat);
+                }
+            }
             for (u32 row = 0; row < kGridRows; ++row) {
-                const f32 roughness = 0.05f + 0.95f * static_cast<f32>(row) / (kGridRows - 1u);
                 for (u32 col = 0; col < kGridColumns; ++col) {
-                    const f32 metallic = static_cast<f32>(col) / (kGridColumns - 1u);
                     const Vec3 position((static_cast<f32>(col) - 0.5f * (kGridColumns - 1u)) * kGridSpacing,
                                         ((static_cast<f32>(kGridRows - 1u) - static_cast<f32>(row)) -
                                          0.5f * (kGridRows - 1u)) *
                                             kGridSpacing,
                                         0.0f);
-                    render::MaterialData mat{};
-                    mat.baseColorFactor = Vec4(0.85f, 0.85f, 0.85f, 0.5f);
-                    mat.emissiveFactorStrength = Vec4(0.0f, 0.0f, 0.0f, 1.0f);
-                    mat.params = Vec4(metallic, roughness, 1.0f, static_cast<f32>(materialSamplerIndex));
-                    items.push_back({translation(position), static_cast<u32>(materials.size()), 0});
-                    materials.push_back(mat);
+                    const u32 materialIndex =
+                        1u + (row % kMaterialRows) * kMaterialColumns + (col % kMaterialColumns);
+                    items.push_back({translation(position), 1u, materialIndex, 0u, Vec3(0.0f, 0.0f, 0.0f),
+                                     kSphereRadius});
                 }
             }
         } else if (exitCode == 0) {
@@ -437,6 +464,22 @@ int main(int argc, char** argv) {
                         SPES_LOG_ERROR("sample", "cannot build materials: %s", built.error().message);
                         exitCode = 1;
                     }
+                    for (const assets::ModelInstance& inst : modelData.instances) {
+                        auto meshAsset = db.loadMesh(inst.mesh);
+                        if (!meshAsset) {
+                            SPES_LOG_ERROR("sample", "cannot load instance mesh: %s",
+                                           meshAsset.error().message);
+                            exitCode = 1;
+                            break;
+                        }
+                        render::MeshData data(&resource);
+                        data.vertices.reserve(meshAsset.value().vertices.size());
+                        for (const auto& v : meshAsset.value().vertices) {
+                            data.vertices.push_back(render::Vertex{v.position, v.normal, v.uv, v.tangent});
+                        }
+                        data.indices = meshAsset.value().indices;
+                        instanceMeshes.push_back(std::move(data));
+                    }
                 }
             }
         }
@@ -459,6 +502,29 @@ int main(int argc, char** argv) {
             } else {
                 shadowArray = shadowResult.value();
                 shadowArrayIndex = device.bindlessIndex(shadowArray);
+            }
+        }
+
+        // Persistent GPU instance/cull buffers. Instances are uploaded per frame into the active
+        // FrameUploadRing-like slot so CPU writes never race with in-flight GPU reads.
+        std::unique_ptr<render::GpuInstances> gpuInstances;
+        if (exitCode == 0) {
+            gpuInstances = std::make_unique<render::GpuInstances>(device, resource);
+            if (const Result<void> set = gpuInstances->setMeshes(instanceMeshes); !set) {
+                SPES_LOG_ERROR("sample", "GpuInstances::setMeshes failed: %s", set.error().message);
+                exitCode = 1;
+            } else {
+                std::vector<render::GpuInstance> gpuItems;
+                gpuItems.reserve(items.size());
+                for (const DrawItem& item : items) {
+                    gpuItems.push_back(render::makeGpuInstance(item.world, item.meshIndex, item.materialIndex,
+                                                               item.flags, item.localCenter,
+                                                               item.localRadius));
+                }
+                if (const Result<void> up = gpuInstances->upload(gpuItems); !up) {
+                    SPES_LOG_ERROR("sample", "GpuInstances::upload failed: %s", up.error().message);
+                    exitCode = 1;
+                }
             }
         }
 
@@ -523,6 +589,7 @@ int main(int argc, char** argv) {
         bool shadowDebug = false;
         bool shadowsEnabled = true;
         bool fxaaEnabled = true;
+        bool gpuCulling = renderer ? renderer->gpuCulling() : false;
         u32 bloomLevel = 1;  // indices into kBloomIntensities
         constexpr f32 kBloomIntensities[] = {0.0f, 0.35f, 0.8f, 1.5f};
         render::ShadowSettings shadowSettings;
@@ -583,6 +650,10 @@ int main(int argc, char** argv) {
                 fxaaEnabled = !fxaaEnabled;
                 fxaaSettings.enabled = fxaaEnabled;
             }
+            if (input.wasKeyPressed(KeyCode::G)) {
+                gpuCulling = !gpuCulling;
+                renderer->setGpuCulling(gpuCulling);
+            }
             if (!running) {
                 break;
             }
@@ -636,33 +707,32 @@ int main(int argc, char** argv) {
                 camera.nearPlane, shadowArrayIndex, skySamplerIndex, shadowsEnabled, shadowDebug);
             renderer->beginFrame(frameConstants);
 
+            // GPU culling replaces the opaque draws of the scene pass; shadow cascades stay CPU-driven.
             auto drawOpaque = [&](rhi::CommandList& cmd, bool shadowPass) {
-                if (modelName.empty()) {
-                    // items[0] is the ground plane; the rest are the sphere grid.
+                if (!shadowPass && gpuCulling) {
+                    return;
+                }
+                const auto meshFor = [&](u32 meshIndex) -> const render::Mesh& {
+                    return modelName.empty() ? (meshIndex == 0u ? groundMesh : sphereMesh)
+                                             : loaded.instances[meshIndex].mesh;
+                };
+                for (const DrawItem& item : items) {
+                    const render::Mesh& mesh = meshFor(item.meshIndex);
                     if (shadowPass) {
-                        renderer->drawShadowMesh(cmd, groundMesh, items[0].world);
-                        for (usize i = 1; i < items.size(); ++i) {
-                            renderer->drawShadowMesh(cmd, sphereMesh, items[i].world);
-                        }
+                        renderer->drawShadowMesh(cmd, mesh, item.world);
                     } else {
-                        renderer->drawMesh(cmd, groundMesh, items[0].materialIndex, items[0].world,
-                                           items[0].flags);
-                        for (usize i = 1; i < items.size(); ++i) {
-                            renderer->drawMesh(cmd, sphereMesh, items[i].materialIndex, items[i].world,
-                                               items[i].flags);
-                        }
-                    }
-                } else {
-                    for (usize i = 0; i < items.size(); ++i) {
-                        if (shadowPass) {
-                            renderer->drawShadowMesh(cmd, loaded.instances[i].mesh, items[i].world);
-                        } else {
-                            renderer->drawMesh(cmd, loaded.instances[i].mesh, items[i].materialIndex,
-                                               items[i].world, items[i].flags);
-                        }
+                        renderer->drawMesh(cmd, mesh, item.materialIndex, item.world, item.flags);
                     }
                 }
             };
+
+            if (gpuCulling) {
+                if (const Result<void> up = gpuInstances->upload(gpuInstances->instances()); !up) {
+                    SPES_LOG_ERROR("sample", "GpuInstances::upload failed: %s", up.error().message);
+                    exitCode = 1;
+                    break;
+                }
+            }
 
             graph.beginFrame();
             const render::GraphTexture target =
@@ -688,6 +758,18 @@ int main(int argc, char** argv) {
                               .format = rhi::Format::RGBA8Unorm,
                               .usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled});
             const render::BloomTargets bloomTargets = bloom->createTargets(graph, pixelWidth, pixelHeight, 5);
+            // Persistent renderer-owned buffers imported into the graph (no transient buffers in 0.12.0).
+            const render::GraphBuffer gbInstances = graph.importBuffer(
+                "gpu_instances", gpuInstances->instanceBuffer(), rhi::ResourceState::ShaderRead);
+            const render::GraphBuffer gbMeshInfo = graph.importBuffer(
+                "gpu_mesh_info", gpuInstances->meshBuffer(), rhi::ResourceState::ShaderRead);
+            const rhi::ResourceState cullFinalState =
+                gpuCulling ? rhi::ResourceState::IndirectArgument : rhi::ResourceState::CopyDest;
+            const render::GraphBuffer gbCount =
+                graph.importBuffer("gpu_visible_count", gpuInstances->countBuffer(), cullFinalState);
+            const render::GraphBuffer gbCommands =
+                graph.importBuffer("gpu_draw_commands", gpuInstances->commandBuffer(), cullFinalState);
+            const render::FrustumPlanes frustum = render::FrustumCulling::extractPlanes(viewProj);
 
             for (u32 cascade = 0; cascade < render::kShadowCascadeCount; ++cascade) {
                 char name[32];
@@ -707,17 +789,48 @@ int main(int argc, char** argv) {
                         renderer->endShadowCascade(context.commands);
                     });
             }
+            if (gpuCulling) {
+                graph.addPass(
+                    "cull_clear",
+                    [&](render::PassBuilder& pass) {
+                        pass.write(gbCount, rhi::ResourceState::CopyDest);
+                        pass.write(gbCommands, rhi::ResourceState::CopyDest);
+                    },
+                    [&](render::PassContext& context) {
+                        renderer->clearCullBuffers(context.commands, gpuInstances->countBuffer(),
+                                                   gpuInstances->commandBuffer());
+                    });
+                graph.addPass(
+                    "cull",
+                    [&](render::PassBuilder& pass) {
+                        pass.read(gbInstances, rhi::ResourceState::ShaderRead);
+                        pass.read(gbMeshInfo, rhi::ResourceState::ShaderRead);
+                        pass.readWrite(gbCount, rhi::ResourceState::ShaderWrite);
+                        pass.write(gbCommands, rhi::ResourceState::ShaderWrite);
+                    },
+                    [&](render::PassContext& context) {
+                        renderer->cullInstances(context.commands, *gpuInstances, frustum);
+                    });
+            }
             graph.addPass(
                 "scene",
                 [&](render::PassBuilder& pass) {
                     pass.read(shadowGraph, rhi::ResourceState::ShaderRead);
+                    if (gpuCulling) {
+                        pass.read(gbCommands, rhi::ResourceState::IndirectArgument);
+                        pass.read(gbCount, rhi::ResourceState::IndirectArgument);
+                    }
                     pass.write(hdrColor);
                     pass.write(depth, rhi::ResourceState::DepthWrite);
                 },
                 [&](render::PassContext& context) {
                     renderer->beginScene(context.commands, context.texture(hdrColor), context.texture(depth));
                     renderer->drawSkybox(context.commands, environment.environmentCube);
-                    drawOpaque(context.commands, false);
+                    if (gpuCulling) {
+                        renderer->drawInstancesIndirect(context.commands, *gpuInstances);
+                    } else {
+                        drawOpaque(context.commands, false);
+                    }
                     renderer->endScene(context.commands);
                 });
             graph.addPass(
@@ -783,8 +896,19 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (maxFrames > 0 && exitCode == 0) {
+            const Mat4 finalViewProj = camera.viewProjectionMatrix(static_cast<f32>(window.pixelWidth()) /
+                                                                   static_cast<f32>(window.pixelHeight()));
+            const render::FrustumPlanes finalFrustum = render::FrustumCulling::extractPlanes(finalViewProj);
+            const std::pmr::vector<u32> visible = render::FrustumCulling::cullInstancesReference(
+                gpuInstances->instances(), finalFrustum, resource);
+            SPES_LOG_INFO("sample", "gpu culling=%s: %zu / %u visible instances", gpuCulling ? "on" : "off",
+                          visible.size(), gpuInstances->instanceCount());
+        }
+
         device.waitIdle();
         commandLists.clear();
+        gpuInstances.reset();
         fxaa.reset();
         bloom.reset();
         renderer.reset();

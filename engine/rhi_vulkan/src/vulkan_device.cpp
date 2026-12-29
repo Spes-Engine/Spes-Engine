@@ -40,6 +40,8 @@ VkBufferUsageFlags toVkBufferUsage(BufferUsage usage) {
         flags |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     if (hasFlag(usage, BufferUsage::CopyDest))
         flags |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (hasFlag(usage, BufferUsage::Indirect))
+        flags |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
     return flags;
 }
 
@@ -227,6 +229,10 @@ StateInfo stateInfo(ResourceState state) {
     case ResourceState::ShaderWrite:
         return {kShaderStages, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
                 VK_IMAGE_LAYOUT_GENERAL};
+    case ResourceState::IndirectArgument:
+        // Vulkan uses DRAW_INDIRECT_BIT for both indirect draws and vkCmdDispatchIndirect.
+        return {VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+                VK_IMAGE_LAYOUT_UNDEFINED};
     case ResourceState::RenderTarget:
         return {VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -379,6 +385,7 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
         vkGetPhysicalDeviceFeatures2(candidate, &features2);
         if (features13.dynamicRendering == VK_FALSE || features13.synchronization2 == VK_FALSE ||
             features11.shaderDrawParameters == VK_FALSE || features2.features.samplerAnisotropy == VK_FALSE ||
+            features2.features.drawIndirectFirstInstance == VK_FALSE ||
             features12.runtimeDescriptorArray == VK_FALSE ||
             features12.descriptorBindingPartiallyBound == VK_FALSE ||
             features12.descriptorBindingUpdateUnusedWhilePending == VK_FALSE ||
@@ -412,6 +419,7 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
             m_physicalDevice = candidate;
             m_queueFamily = family;
             bestProperties = properties;
+            m_info.drawIndirectCount = features12.drawIndirectCount == VK_TRUE;
         }
     }
     if (m_physicalDevice == VK_NULL_HANDLE) {
@@ -447,6 +455,7 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
     enabled12.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
     enabled12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
     enabled12.shaderStorageBufferArrayNonUniformIndexing = VK_TRUE;
+    enabled12.drawIndirectCount = m_info.drawIndirectCount ? VK_TRUE : VK_FALSE;
     VkPhysicalDeviceVulkan11Features enabled11 =
         makeInfo<VkPhysicalDeviceVulkan11Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES);
     enabled11.shaderDrawParameters = VK_TRUE;
@@ -455,6 +464,7 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
     VkPhysicalDeviceFeatures2 enabledFeatures =
         makeInfo<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
     enabledFeatures.features.samplerAnisotropy = VK_TRUE;
+    enabledFeatures.features.drawIndirectFirstInstance = VK_TRUE;
     enabledFeatures.pNext = &enabled11;
 
     u32 deviceExtensionCount = 0;
@@ -532,11 +542,14 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
 
 Result<void> VulkanDevice::initializeBindless() {
     // Set 0 holds unsized arrays of 2D sampled images (0), samplers (1), cube sampled images (2),
-    // frame/storage data buffers (3), material data buffers (4) and 2D-array sampled images (5,
-    // e.g. shadow cascade arrays). All bindings are partially bound and update-after-bind so
-    // individual slots can be written without touching others.
-    constexpr u32 kBindingCount = 6;
-    constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    // frame/storage data buffers (3), material data buffers (4), 2D-array sampled images (5,
+    // e.g. shadow cascade arrays), GPU instance buffers (6), indirect command buffers (7) and
+    // visible counter buffers (8) and mesh command metadata buffers (9). All bindings are partially
+    // bound and update-after-bind so individual slots can be written without touching others, and are
+    // shared with compute shaders.
+    constexpr u32 kBindingCount = 10;
+    constexpr VkShaderStageFlags kStages =
+        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
     VkDescriptorSetLayoutBinding bindings[kBindingCount]{};
     bindings[0] = {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessTextureCount, kStages, nullptr};
     bindings[1] = {1, VK_DESCRIPTOR_TYPE_SAMPLER, kBindlessSamplerCount, kStages, nullptr};
@@ -544,6 +557,10 @@ Result<void> VulkanDevice::initializeBindless() {
     bindings[3] = {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBufferCount, kStages, nullptr};
     bindings[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBufferCount, kStages, nullptr};
     bindings[5] = {5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessArrayCount, kStages, nullptr};
+    bindings[6] = {6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBufferCount, kStages, nullptr};
+    bindings[7] = {7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBufferCount, kStages, nullptr};
+    bindings[8] = {8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBufferCount, kStages, nullptr};
+    bindings[9] = {9, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBufferCount, kStages, nullptr};
 
     const VkDescriptorBindingFlags flags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
                                            VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
@@ -572,7 +589,7 @@ Result<void> VulkanDevice::initializeBindless() {
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
                     kBindlessTextureCount + kBindlessCubeCount + kBindlessArrayCount};
     poolSizes[1] = {VK_DESCRIPTOR_TYPE_SAMPLER, kBindlessSamplerCount};
-    poolSizes[2] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2u * kBindlessBufferCount};
+    poolSizes[2] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6u * kBindlessBufferCount};
     VkDescriptorPoolCreateInfo poolInfo =
         makeInfo<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
     poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
@@ -817,19 +834,21 @@ Result<BufferHandle> VulkanDevice::createBuffer(const BufferDesc& desc) {
         descriptorBuffer.buffer = record.buffer;
         descriptorBuffer.offset = 0;
         descriptorBuffer.range = VK_WHOLE_SIZE;
-        // The same slot is bound at binding 3 (frame constants) and 4 (materials). A shader reads
-        // only the binding that matches its data; both arrays share the same slot allocation.
-        VkWriteDescriptorSet writes[2]{};
-        for (u32 i = 0; i < 2; ++i) {
+        // The same slot is bound at every storage-buffer binding (3, 4, 6, 7, 8, 9). A shader reads
+        // only the binding that matches its data; all arrays share the same slot allocation.
+        constexpr u32 kBufferBindings[] = {3, 4, 6, 7, 8, 9};
+        constexpr u32 kBufferBindingCount = 6;
+        VkWriteDescriptorSet writes[kBufferBindingCount]{};
+        for (u32 i = 0; i < kBufferBindingCount; ++i) {
             writes[i] = makeInfo<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
             writes[i].dstSet = m_bindlessSet;
-            writes[i].dstBinding = 3u + i;
+            writes[i].dstBinding = kBufferBindings[i];
             writes[i].dstArrayElement = slot;
             writes[i].descriptorCount = 1;
             writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             writes[i].pBufferInfo = &descriptorBuffer;
         }
-        vkUpdateDescriptorSets(m_device, 2, writes, 0, nullptr);
+        vkUpdateDescriptorSets(m_device, kBufferBindingCount, writes, 0, nullptr);
     }
     setDebugName(VK_OBJECT_TYPE_BUFFER, reinterpret_cast<u64>(record.buffer), desc.debugName);
     return m_buffers.add(record);
@@ -1365,6 +1384,51 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
         VK_SUCCESS) {
         vkDestroyPipelineLayout(m_device, record.layout, nullptr);
         return makeError(ErrorCode::InvalidArgument, "could not create the graphics pipeline");
+    }
+    setDebugName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(record.pipeline), desc.debugName);
+    return m_pipelines.add(record);
+}
+
+Result<PipelineHandle> VulkanDevice::createComputePipeline(const ComputePipelineDesc& desc) {
+    const ShaderRecord* computeShader = m_shaders.get(desc.computeShader);
+    if (computeShader == nullptr || desc.entry == nullptr) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "compute pipeline needs a valid compute shader and entry point name");
+    }
+    if (desc.pushConstantBytes > kMaxPushConstantBytes || desc.pushConstantBytes % 4 != 0) {
+        return makeError(ErrorCode::InvalidArgument, "push constant size must be a multiple of 4 and <= 128");
+    }
+
+    VkPushConstantRange pushRange{VK_SHADER_STAGE_COMPUTE_BIT, 0, desc.pushConstantBytes};
+    VkPipelineLayoutCreateInfo layoutInfo =
+        makeInfo<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+    layoutInfo.setLayoutCount = 1;
+    layoutInfo.pSetLayouts = &m_bindlessLayout;
+    if (desc.pushConstantBytes > 0) {
+        layoutInfo.pushConstantRangeCount = 1;
+        layoutInfo.pPushConstantRanges = &pushRange;
+    }
+    PipelineRecord record;
+    record.kind = PipelineKind::Compute;
+    record.pushConstantBytes = desc.pushConstantBytes;
+    if (vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &record.layout) != VK_SUCCESS) {
+        return makeError(ErrorCode::OutOfMemory, "vkCreatePipelineLayout failed");
+    }
+
+    VkPipelineShaderStageCreateInfo stage =
+        makeInfo<VkPipelineShaderStageCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
+    stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    stage.module = computeShader->module;
+    stage.pName = desc.entry;
+
+    VkComputePipelineCreateInfo pipelineInfo =
+        makeInfo<VkComputePipelineCreateInfo>(VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO);
+    pipelineInfo.stage = stage;
+    pipelineInfo.layout = record.layout;
+    if (vkCreateComputePipelines(m_device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &record.pipeline) !=
+        VK_SUCCESS) {
+        vkDestroyPipelineLayout(m_device, record.layout, nullptr);
+        return makeError(ErrorCode::InvalidArgument, "could not create the compute pipeline");
     }
     setDebugName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(record.pipeline), desc.debugName);
     return m_pipelines.add(record);

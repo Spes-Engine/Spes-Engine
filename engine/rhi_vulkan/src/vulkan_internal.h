@@ -76,10 +76,13 @@ struct ShaderRecord {
     VkShaderModule module = VK_NULL_HANDLE;
 };
 
+enum class PipelineKind : u8 { Graphics, Compute };
+
 struct PipelineRecord {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     u32 pushConstantBytes = 0;
+    PipelineKind kind = PipelineKind::Graphics;
 };
 
 inline constexpr u32 kFramesInFlight = 2;
@@ -187,6 +190,7 @@ public:
     void destroyShader(ShaderHandle shader) override;
 
     Result<PipelineHandle> createGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
+    Result<PipelineHandle> createComputePipeline(const ComputePipelineDesc& desc) override;
     void destroyPipeline(PipelineHandle pipeline) override;
 
     Result<std::unique_ptr<CommandList>> createCommandList() override;
@@ -312,6 +316,7 @@ public:
                              usize bufferOffset = 0, u32 arrayLayer = 0) override;
     void copyTextureToBuffer(TextureHandle source, BufferHandle destination) override;
     void generateMips(TextureHandle texture) override;
+    void clearBuffer(BufferHandle buffer, u32 value) override;
 
     void beginRendering(const RenderPassDesc& pass) override;
     void endRendering() override;
@@ -320,6 +325,7 @@ public:
     void setScissor(i32 x, i32 y, u32 width, u32 height) override;
 
     void bindPipeline(PipelineHandle pipeline) override;
+    void bindComputePipeline(PipelineHandle pipeline) override;
     void bindVertexBuffer(u32 slot, BufferHandle buffer, usize offsetBytes) override;
     void bindIndexBuffer(BufferHandle buffer, IndexType indexType, usize offsetBytes) override;
     void setPushConstants(const void* data, u32 sizeBytes) override;
@@ -327,6 +333,11 @@ public:
     void draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) override;
     void drawIndexed(u32 indexCount, u32 instanceCount, u32 firstIndex, i32 vertexOffset,
                      u32 firstInstance) override;
+    void drawIndexedIndirect(BufferHandle args, usize offset, u32 drawCount, u32 stride) override;
+    void drawIndexedIndirectCount(BufferHandle args, usize offset, BufferHandle countBuffer,
+                                  usize countOffset, u32 maxDrawCount, u32 stride) override;
+    void dispatch(u32 groupsX, u32 groupsY, u32 groupsZ) override;
+    void dispatchIndirect(BufferHandle args, usize offset) override;
 
     VkCommandBuffer commandBuffer() const { return m_commandBuffer; }
     bool isRecording() const { return m_recording; }
@@ -350,8 +361,10 @@ private:
     VulkanDevice& m_device;
     VkCommandBuffer m_commandBuffer;
     bool m_hasPipeline = false;
+    PipelineKind m_pipelineKind = PipelineKind::Graphics;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     u32 m_pushConstantBytes = 0;
+    VkShaderStageFlags m_pushStages = 0;
     bool m_recording = false;
     bool m_ended = false;
     bool m_inRendering = false;

@@ -58,7 +58,7 @@ Result<void> presented = device.endFrame(swapchain, commands);   // do not call 
 
 Textures created with `TextureUsage::Sampled` and all samplers (`createSampler` / `destroySampler`, described
 by `SamplerDesc`: min/mag filters, U/V address modes, max anisotropy) occupy slots in **one global bindless
-descriptor set** shared by every graphics pipeline:
+descriptor set** shared by every graphics and compute pipeline:
 
 | Set | Binding | Array | `Device::bindlessIndex()` |
 |---|---|---|---|
@@ -68,9 +68,15 @@ descriptor set** shared by every graphics pipeline:
 | 0 | 3 | `StructuredBuffer g_frames[]` (storage buffers) | `bindlessIndex(BufferHandle)` for `BufferUsage::Storage` |
 | 0 | 4 | `StructuredBuffer g_materials[]` (same slot as binding 3) | the same index, read through binding 4 |
 | 0 | 5 | `Texture2DArray g_shadowArrays[]` | `bindlessIndex(TextureHandle)` for non-cube textures with `arrayLayers > 1` |
+| 0 | 6 | `StructuredBuffer g_instances[]` (same slot as binding 3) | `bindlessIndex(BufferHandle)` for `BufferUsage::Storage` |
+| 0 | 7 | `RWByteAddressBuffer g_commands[]` (same slot) | the same index, used for indirect draw commands |
+| 0 | 8 | `RWByteAddressBuffer g_counters[]` (same slot) | the same index, used for the visible-draw counter |
+| 0 | 9 | `StructuredBuffer g_meshes[]` (same slot) | the same index, used for per-mesh draw metadata |
 
-Pass those indices in push constants and index with `NonUniformResourceIndex` in Slang (see
-`samples/cube/shaders/mesh.slang`). `kInvalidBindlessIndex` signals an invalid handle or full array. Slots
+Every `BufferUsage::Storage` buffer gets one slot bound at all six storage-buffer bindings (3, 4, 6, 7, 8, 9),
+so a shader reads or writes the same buffer at whichever binding matches its declarations. Pass those indices
+in push constants and index with `NonUniformResourceIndex` in Slang (see
+`samples/cube/shaders/mesh_instanced.slang`). `kInvalidBindlessIndex` signals an invalid handle or full array. Slots
 are recycled only after all in-flight frames that could read them have finished. Sampled textures must be in
 `ResourceState::ShaderRead` when drawn (the render graph's `read()` default). Depth-array shadow maps are
 sampled with `SampleLevel` and an ordinary clamp sampler plus manual comparison (no comparison sampler was
@@ -106,8 +112,8 @@ them with the texture, after the usual deferred destruction.
 ## Structured data for shaders
 
 The chosen approach is **bindless storage buffers**: a buffer created with `BufferUsage::Storage` gets a slot
-in set 0, bindings 3 and 4 (see the table above). Shaders read it as a `StructuredBuffer` indexed with
-`NonUniformResourceIndex`, and the slot index travels in push constants. Buffer device addresses were not used.
+in set 0 (see the table above). Shaders read and write it as a `StructuredBuffer` or `RWByteAddressBuffer`
+indexed with `NonUniformResourceIndex`, and the slot index travels in push constants. Buffer device addresses were not used.
 `render::FrameUploadRing` (`engine/render/include/spes/render/pbr_types.h`) bump-allocates per-frame scene
 constants inside one storage buffer per frame slot; materials are uploaded once as an array.
 
@@ -128,12 +134,35 @@ Tests can read `RGBA16F` and `RG16F` data back with `math::halfToFloat()` (`engi
 - The default front face is counter-clockwise for triangles that are counter-clockwise in world space, matching
   `perspectiveReverseZ` (which flips Y for Vulkan clip space).
 
+## Compute and indirect draws
+
+Compute is a first-class RHI feature: `createComputePipeline(ComputePipelineDesc)` takes a compiled shader
+and an entry name (a lone `[shader("compute")]` entry compiles to `"main"` in SPIR-V), plus a push constant
+size up to 128 bytes; `bindComputePipeline()`, `setPushConstants()` and `dispatch(groupsX, groupsY, groupsZ)` /
+`dispatchIndirect(buffer, offset)` record compute work outside a render pass. Indirect dispatch arguments are
+three `u32` group counts, and the argument buffer must be in `ResourceState::IndirectArgument` with
+`BufferUsage::Indirect` (or `BufferUsage::Storage` as well, when the compute shader writes them).
+
+Storage buffers used by compute are transitioned to `ResourceState::ShaderWrite` (read/write) or
+`ResourceState::ShaderRead` (read-only), which require `BufferUsage::Storage`. `clearBuffer(buffer, value)`
+zeroes a buffer of size divisible by 4 while it is in `ResourceState::CopyDest` (`BufferUsage::CopyDest`),
+outside a render pass — used to reset the visible-draw counter and indirect commands each frame.
+
+Graphics pipelines can draw from GPU-written commands with `drawIndexedIndirect(args, offset, drawCount,
+stride)` and, when `DeviceInfo::drawIndirectCount` is true, `drawIndexedIndirectCount(args, offset,
+countBuffer, countOffset, maxDrawCount, stride)`. `DrawIndexedIndirectCommand` is the 20-byte plain struct
+`{ indexCount, instanceCount, firstIndex, vertexOffset, firstInstance }`. Both the command buffer and the
+count buffer must be in `ResourceState::IndirectArgument` with `BufferUsage::Indirect`; the command buffer
+additionally needs `BufferUsage::Storage` when written by a compute pass. `firstInstance` becomes
+`SV_InstanceID` in the vertex shader, which can read its per-instance transform from a bindless storage buffer.
+
 ## Shaders
 
 Shaders are written in Slang and compiled to SPIR-V at build time by `spes_compile_slang()` (see
 `cmake/SpesSlang.cmake` and `engine/rhi_vulkan/tests/shaders/triangle.slang`). By convention a shader file
 holds the vertex entry point `vsMain` and the fragment entry point `fsMain`; one SPIR-V module is created
-once and selected by name in `GraphicsPipelineDesc`.
+once and selected by name in `GraphicsPipelineDesc`. Every `[shader("...")]` entry in a file is compiled into
+the same module, so compute shaders can live alongside graphics entry points.
 
 ## Vulkan backend (`engine/rhi_vulkan`)
 
@@ -141,7 +170,8 @@ once and selected by name in `GraphicsPipelineDesc`.
   `samplerAnisotropy`, and the Vulkan 1.2 descriptor-indexing features (`runtimeDescriptorArray`,
   `descriptorBindingPartiallyBound`, `descriptorBindingUpdateUnusedWhilePending`,
   `descriptorBindingSampledImageUpdateAfterBind`,
-  `shaderSampledImageArrayNonUniformIndexing`) for bindless textures. Vulkan is loaded at runtime through
+  `shaderSampledImageArrayNonUniformIndexing`) for bindless textures, and optional `drawIndirectCount`
+  (reported in `DeviceInfo::drawIndirectCount`) for count-driven indirect draws. Vulkan is loaded at runtime through
   volk, so building needs no Vulkan SDK.
 - Memory comes from the Vulkan Memory Allocator (VMA).
 - The best GPU is chosen automatically (discrete over integrated; software renderers last but allowed).

@@ -17,6 +17,7 @@ struct DeviceInfo {
     u32 apiMajor = 0;
     u32 apiMinor = 0;
     u32 apiPatch = 0;
+    bool drawIndirectCount = false;  // drawIndexedIndirectCount() is available (Vulkan 1.2 core feature)
 };
 
 // Records GPU commands. Obtain one from Device::createCommandList(), then:
@@ -55,6 +56,10 @@ public:
     // layouts are managed internally). Fails if the format cannot be linearly blitted.
     virtual void generateMips(TextureHandle texture) = 0;
 
+    // Fills a buffer with the 32-bit `value` (for example zeroing a visible-count counter). The buffer
+    // must be in CopyDest and created with BufferUsage::CopyDest. Recorded outside a render pass.
+    virtual void clearBuffer(BufferHandle buffer, u32 value) = 0;
+
     // Attachments must be in the RenderTarget (color) or DepthWrite (depth) state. Beginning a pass
     // sets the viewport and scissor to cover the attachments.
     virtual void beginRendering(const RenderPassDesc& pass) = 0;
@@ -64,15 +69,27 @@ public:
     virtual void setScissor(i32 x, i32 y, u32 width, u32 height) = 0;
 
     virtual void bindPipeline(PipelineHandle pipeline) = 0;
+    virtual void bindComputePipeline(PipelineHandle pipeline) = 0;
     virtual void bindVertexBuffer(u32 slot, BufferHandle buffer, usize offsetBytes) = 0;
     virtual void bindIndexBuffer(BufferHandle buffer, IndexType indexType, usize offsetBytes) = 0;
     // Updates the bound pipeline's push constants (at offset 0). `sizeBytes` must be a multiple of 4
-    // and no larger than the pipeline's pushConstantBytes.
+    // and no larger than the pipeline's pushConstantBytes; works for graphics and compute pipelines.
     virtual void setPushConstants(const void* data, u32 sizeBytes) = 0;
 
     virtual void draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) = 0;
     virtual void drawIndexed(u32 indexCount, u32 instanceCount, u32 firstIndex, i32 vertexOffset,
                              u32 firstInstance) = 0;
+
+    // Indirect draws read their arguments from a buffer in ResourceState::IndirectArgument (stride is
+    // usually sizeof(DrawIndexedIndirectCommand) = 20). The count-driven variant uses the first u32 of
+    // `countBuffer` at `countOffset` and draws at most `maxDrawCount` commands.
+    virtual void drawIndexedIndirect(BufferHandle args, usize offset, u32 drawCount, u32 stride) = 0;
+    virtual void drawIndexedIndirectCount(BufferHandle args, usize offset, BufferHandle countBuffer,
+                                          usize countOffset, u32 maxDrawCount, u32 stride) = 0;
+
+    // Compute dispatch. The bound pipeline must be a compute pipeline and no render pass may be active.
+    virtual void dispatch(u32 groupsX, u32 groupsY = 1, u32 groupsZ = 1) = 0;
+    virtual void dispatchIndirect(BufferHandle args, usize offset) = 0;
 };
 
 // The graphics device: creates resources and submits work. Resource creation functions return an
@@ -101,11 +118,14 @@ public:
     // Samplers, sampled textures and storage buffers occupy slots in a global bindless descriptor set
     // (set 0: binding 0 = 2D texture array, 1 = sampler array, 2 = cube texture array,
     // 3 = frame data storage buffer array, 4 = material data storage buffer array,
-    // 5 = 2D-array texture array), available to every graphics pipeline. bindlessIndex() returns the
-    // slot in the array matching the resource kind: cube textures use binding 2, 2D-array textures
+    // 5 = 2D-array texture array, 6 = GPU instance storage buffer array,
+    // 7 = indirect command storage buffer array, 8 = visible counter storage buffer array,
+    // 9 = mesh metadata storage buffer array),
+    // available to every graphics and compute pipeline. bindlessIndex() returns the slot in the array
+    // matching the resource kind: cube textures use binding 2, 2D-array textures
     // (arrayLayers > 1) binding 5, all other sampled textures binding 0, and buffers with
-    // BufferUsage::Storage use the same slot at bindings 3 and 4. Slots are only reused once in-flight
-    // frames can no longer read them.
+    // BufferUsage::Storage share one slot across bindings 3, 4, 6, 7, 8 and 9. Slots are only reused
+    // once in-flight frames can no longer read them.
     virtual Result<SamplerHandle> createSampler(const SamplerDesc& desc) = 0;
     virtual void destroySampler(SamplerHandle sampler) = 0;
     virtual u32 bindlessIndex(TextureHandle texture) const = 0;
@@ -116,6 +136,7 @@ public:
     virtual void destroyShader(ShaderHandle shader) = 0;
 
     virtual Result<PipelineHandle> createGraphicsPipeline(const GraphicsPipelineDesc& desc) = 0;
+    virtual Result<PipelineHandle> createComputePipeline(const ComputePipelineDesc& desc) = 0;
     virtual void destroyPipeline(PipelineHandle pipeline) = 0;
 
     virtual Result<std::unique_ptr<CommandList>> createCommandList() = 0;

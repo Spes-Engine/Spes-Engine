@@ -15,6 +15,7 @@ bool isBufferState(ResourceState state) {
     case ResourceState::ConstantBuffer:
     case ResourceState::ShaderRead:
     case ResourceState::ShaderWrite:
+    case ResourceState::IndirectArgument:
         return true;
     default:
         return false;
@@ -53,6 +54,8 @@ bool bufferUsageAllows(BufferUsage usage, ResourceState state) {
         return hasFlag(usage, BufferUsage::Storage) || hasFlag(usage, BufferUsage::Uniform);
     case ResourceState::ShaderWrite:
         return hasFlag(usage, BufferUsage::Storage);
+    case ResourceState::IndirectArgument:
+        return hasFlag(usage, BufferUsage::Indirect);
     default:
         return false;
     }
@@ -440,6 +443,23 @@ void VulkanCommandList::generateMips(TextureHandle texture) {
     record->state = ResourceState::ShaderRead;
 }
 
+void VulkanCommandList::clearBuffer(BufferHandle buffer, u32 value) {
+    if (!m_recording || m_inRendering) {
+        fail("clearBuffer() must be called while recording, outside a render pass");
+        return;
+    }
+    const BufferRecord* record = m_device.findBuffer(buffer);
+    if (record == nullptr || record->state != ResourceState::CopyDest) {
+        fail("clearBuffer(): invalid buffer or the buffer is not in the CopyDest state");
+        return;
+    }
+    if (record->size % 4 != 0) {
+        fail("clearBuffer(): the buffer size must be a multiple of 4");
+        return;
+    }
+    vkCmdFillBuffer(m_commandBuffer, record->buffer, 0, VK_WHOLE_SIZE, value);
+}
+
 // ---- Rendering -------------------------------------------------------------------------------------
 
 void VulkanCommandList::beginRendering(const RenderPassDesc& pass) {
@@ -588,13 +608,40 @@ void VulkanCommandList::bindPipeline(PipelineHandle pipeline) {
         fail("bindPipeline(): not recording, or the pipeline handle is invalid");
         return;
     }
+    if (record->kind != PipelineKind::Graphics) {
+        fail("bindPipeline(): the pipeline is not a graphics pipeline");
+        return;
+    }
     vkCmdBindPipeline(m_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, record->pipeline);
     const VkDescriptorSet bindlessSet = m_device.bindlessSet();
     vkCmdBindDescriptorSets(m_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, record->layout, 0, 1,
                             &bindlessSet, 0, nullptr);
     m_hasPipeline = true;
+    m_pipelineKind = PipelineKind::Graphics;
     m_pipelineLayout = record->layout;
     m_pushConstantBytes = record->pushConstantBytes;
+    m_pushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+}
+
+void VulkanCommandList::bindComputePipeline(PipelineHandle pipeline) {
+    const PipelineRecord* record = m_device.findPipeline(pipeline);
+    if (!m_recording || m_inRendering || record == nullptr) {
+        fail("bindComputePipeline(): not recording, inside a render pass, or invalid pipeline handle");
+        return;
+    }
+    if (record->kind != PipelineKind::Compute) {
+        fail("bindComputePipeline(): the pipeline is not a compute pipeline");
+        return;
+    }
+    vkCmdBindPipeline(m_commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, record->pipeline);
+    const VkDescriptorSet bindlessSet = m_device.bindlessSet();
+    vkCmdBindDescriptorSets(m_commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, record->layout, 0, 1,
+                            &bindlessSet, 0, nullptr);
+    m_hasPipeline = true;
+    m_pipelineKind = PipelineKind::Compute;
+    m_pipelineLayout = record->layout;
+    m_pushConstantBytes = record->pushConstantBytes;
+    m_pushStages = VK_SHADER_STAGE_COMPUTE_BIT;
 }
 
 void VulkanCommandList::bindVertexBuffer(u32 slot, BufferHandle buffer, usize offsetBytes) {
@@ -630,13 +677,12 @@ void VulkanCommandList::setPushConstants(const void* data, u32 sizeBytes) {
              "constants)");
         return;
     }
-    vkCmdPushConstants(m_commandBuffer, m_pipelineLayout,
-                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeBytes, data);
+    vkCmdPushConstants(m_commandBuffer, m_pipelineLayout, m_pushStages, 0, sizeBytes, data);
 }
 
 void VulkanCommandList::draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) {
-    if (!m_inRendering || !m_hasPipeline) {
-        fail("draw(): needs an active render pass and a bound pipeline");
+    if (!m_inRendering || !m_hasPipeline || m_pipelineKind != PipelineKind::Graphics) {
+        fail("draw(): needs an active render pass and a bound graphics pipeline");
         return;
     }
     vkCmdDraw(m_commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance);
@@ -644,11 +690,85 @@ void VulkanCommandList::draw(u32 vertexCount, u32 instanceCount, u32 firstVertex
 
 void VulkanCommandList::drawIndexed(u32 indexCount, u32 instanceCount, u32 firstIndex, i32 vertexOffset,
                                     u32 firstInstance) {
-    if (!m_inRendering || !m_hasPipeline) {
-        fail("drawIndexed(): needs an active render pass and a bound pipeline");
+    if (!m_inRendering || !m_hasPipeline || m_pipelineKind != PipelineKind::Graphics) {
+        fail("drawIndexed(): needs an active render pass and a bound graphics pipeline");
         return;
     }
     vkCmdDrawIndexed(m_commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+}
+
+void VulkanCommandList::drawIndexedIndirect(BufferHandle args, usize offset, u32 drawCount, u32 stride) {
+    if (!m_inRendering || !m_hasPipeline || m_pipelineKind != PipelineKind::Graphics) {
+        fail("drawIndexedIndirect(): needs an active render pass and a bound graphics pipeline");
+        return;
+    }
+    const BufferRecord* record = m_device.findBuffer(args);
+    if (record == nullptr || record->state != ResourceState::IndirectArgument || stride % 4 != 0 ||
+        offset % 4 != 0 || drawCount == 0 || offset > record->size ||
+        (drawCount > 1 && stride < sizeof(DrawIndexedIndirectCommand)) ||
+        static_cast<u64>(drawCount - 1) * stride + sizeof(DrawIndexedIndirectCommand) >
+            record->size - offset) {
+        fail("drawIndexedIndirect(): invalid arguments buffer, state, offset, count or stride");
+        return;
+    }
+    vkCmdDrawIndexedIndirect(m_commandBuffer, record->buffer, offset, drawCount, stride);
+}
+
+void VulkanCommandList::drawIndexedIndirectCount(BufferHandle args, usize offset, BufferHandle countBuffer,
+                                                 usize countOffset, u32 maxDrawCount, u32 stride) {
+    if (!m_inRendering || !m_hasPipeline || m_pipelineKind != PipelineKind::Graphics) {
+        fail("drawIndexedIndirectCount(): needs an active render pass and a bound graphics pipeline");
+        return;
+    }
+    if (!m_device.info().drawIndirectCount) {
+        fail("drawIndexedIndirectCount(): not supported by this device; use drawIndexedIndirect()");
+        return;
+    }
+    const BufferRecord* argRecord = m_device.findBuffer(args);
+    const BufferRecord* countRecord = m_device.findBuffer(countBuffer);
+    if (argRecord == nullptr || countRecord == nullptr ||
+        argRecord->state != ResourceState::IndirectArgument ||
+        countRecord->state != ResourceState::IndirectArgument || stride % 4 != 0 || offset % 4 != 0 ||
+        countOffset % 4 != 0 || maxDrawCount == 0 || stride < sizeof(DrawIndexedIndirectCommand) ||
+        offset > argRecord->size ||
+        static_cast<u64>(maxDrawCount - 1) * stride + sizeof(DrawIndexedIndirectCommand) >
+            argRecord->size - offset ||
+        countOffset > countRecord->size || sizeof(u32) > countRecord->size - countOffset) {
+        fail("drawIndexedIndirectCount(): invalid arguments/count buffer, state, offset, count or stride");
+        return;
+    }
+    vkCmdDrawIndexedIndirectCount(m_commandBuffer, argRecord->buffer, offset, countRecord->buffer,
+                                  countOffset, maxDrawCount, stride);
+}
+
+void VulkanCommandList::dispatch(u32 groupsX, u32 groupsY, u32 groupsZ) {
+    if (!m_recording || m_inRendering || !m_hasPipeline || m_pipelineKind != PipelineKind::Compute) {
+        fail("dispatch(): needs a bound compute pipeline and no active render pass");
+        return;
+    }
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(m_device.physicalDevice(), &properties);
+    const VkPhysicalDeviceLimits& limits = properties.limits;
+    if (groupsX == 0 || groupsY == 0 || groupsZ == 0 || groupsX > limits.maxComputeWorkGroupCount[0] ||
+        groupsY > limits.maxComputeWorkGroupCount[1] || groupsZ > limits.maxComputeWorkGroupCount[2]) {
+        fail("dispatch(): invalid workgroup count");
+        return;
+    }
+    vkCmdDispatch(m_commandBuffer, groupsX, groupsY, groupsZ);
+}
+
+void VulkanCommandList::dispatchIndirect(BufferHandle args, usize offset) {
+    if (!m_recording || m_inRendering || !m_hasPipeline || m_pipelineKind != PipelineKind::Compute) {
+        fail("dispatchIndirect(): needs a bound compute pipeline and no active render pass");
+        return;
+    }
+    const BufferRecord* record = m_device.findBuffer(args);
+    if (record == nullptr || record->state != ResourceState::IndirectArgument || offset % 4 != 0 ||
+        offset > record->size || 3 * sizeof(u32) > record->size - offset) {
+        fail("dispatchIndirect(): invalid arguments buffer, state or offset");
+        return;
+    }
+    vkCmdDispatchIndirect(m_commandBuffer, record->buffer, offset);
 }
 
 }  // namespace spes::rhi::vulkan

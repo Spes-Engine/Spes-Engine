@@ -7,6 +7,8 @@
 #include "spes/core/result.h"
 #include "spes/math/mat.h"
 #include "spes/math/vec.h"
+#include "spes/render/frustum_culling.h"
+#include "spes/render/gpu_instances.h"
 #include "spes/render/ibl.h"
 #include "spes/render/mesh.h"
 #include "spes/render/pbr_types.h"
@@ -30,6 +32,13 @@ FrameConstants makeFrameConstants(const Mat4& viewProj, Vec3 cameraPosition, Vec
                                   u32 shadowSamplerIndex = rhi::kInvalidBindlessIndex,
                                   bool shadowsEnabled = true, bool shadowDebug = false);
 
+// Runtime switches for the scene pass. GPU culling is the default path; the CPU-driven draw path
+// remains available for comparison and for devices without indirect count draws.
+struct PbrRendererOptions {
+    bool gpuCulling = true;
+    bool forceFallbackIndirect = false;  // use drawIndexedIndirect loops even when count draws exist
+};
+
 struct PbrRendererDesc {
     rhi::Format hdrFormat = rhi::Format::RGBA16Float;
     rhi::Format depthFormat = rhi::Format::D32Float;
@@ -37,6 +46,7 @@ struct PbrRendererDesc {
     std::span<const MaterialData> materials;
     u32 samplerIndex = rhi::kInvalidBindlessIndex;     // repeat sampler for material textures
     u32 skySamplerIndex = rhi::kInvalidBindlessIndex;  // clamp sampler for environment maps
+    PbrRendererOptions options{};
 };
 
 // Owns the PBR, skybox, shadow and tonemap pipelines plus the per-frame constants upload ring and
@@ -58,11 +68,19 @@ using PbrRendererPtr = std::unique_ptr<PbrRenderer, PbrRendererDeleter>;
 
 class PbrRenderer {
 public:
+    using Options = PbrRendererOptions;
+
     static Result<PbrRendererPtr> create(rhi::Device& device, const PbrRendererDesc& desc);
     ~PbrRenderer();
 
     PbrRenderer(const PbrRenderer&) = delete;
     PbrRenderer& operator=(const PbrRenderer&) = delete;
+
+    bool gpuCulling() const { return m_options.gpuCulling; }
+    void setGpuCulling(bool enabled) { m_options.gpuCulling = enabled; }
+    bool gpuCullingCountDriven() const {
+        return m_device.info().drawIndirectCount && !m_options.forceFallbackIndirect;
+    }
 
     // Uploads this frame's FrameConstants into the per-frame upload ring and records the slot's
     // bindless index for the draw calls below. Call once per frame before rendering.
@@ -85,6 +103,17 @@ public:
 
     void drawTonemap(rhi::CommandList& commands, rhi::TextureHandle hdrColor, rhi::TextureHandle backbuffer);
 
+    // GPU frustum culling passes (recorded outside a render pass; see docs/render-graph.md):
+    //  1. clearCullBuffers(): zeroes the visible count and command buffers (both in CopyDest).
+    //  2. cullInstances(): dispatches cull.slang with count and commands in ShaderWrite and the
+    //     instance / mesh-info buffers in ShaderRead.
+    //  3. Inside the scene pass, drawInstancesIndirect() reads the results as IndirectArgument.
+    void clearCullBuffers(rhi::CommandList& commands, rhi::BufferHandle countBuffer,
+                          rhi::BufferHandle commandBuffer);
+    void cullInstances(rhi::CommandList& commands, const GpuInstances& instances,
+                       const FrustumPlanes& frustum);
+    void drawInstancesIndirect(rhi::CommandList& commands, const GpuInstances& instances);
+
     u32 frameBufferIndex() const { return m_frameBufferIndex; }
     u32 materialBufferIndex() const { return m_materialBufferIndex; }
 
@@ -93,14 +122,17 @@ public:
 private:
     rhi::Device& m_device;
     PbrRendererDesc m_desc;
+    PbrRendererOptions m_options{};
     rhi::ShaderHandle m_pbrShader;
     rhi::ShaderHandle m_skyShader;
     rhi::ShaderHandle m_tonemapShader;
     rhi::ShaderHandle m_shadowShader;
+    rhi::ShaderHandle m_cullShader;
     rhi::PipelineHandle m_pbrPipeline;
     rhi::PipelineHandle m_skyPipeline;
     rhi::PipelineHandle m_tonemapPipeline;
     rhi::PipelineHandle m_shadowPipeline;
+    rhi::PipelineHandle m_cullPipeline;
     rhi::BufferHandle m_materialBuffer;
     u32 m_materialBufferIndex = rhi::kInvalidBindlessIndex;
     u32 m_frameBufferIndex = rhi::kInvalidBindlessIndex;

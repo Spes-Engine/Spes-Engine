@@ -49,6 +49,12 @@ public:
     void setPushConstants(const void*, u32) override {}
     void draw(u32, u32, u32, u32) override {}
     void drawIndexed(u32, u32, u32, i32, u32) override {}
+    void clearBuffer(BufferHandle, u32) override {}
+    void drawIndexedIndirect(BufferHandle, usize, u32, u32) override {}
+    void drawIndexedIndirectCount(BufferHandle, usize, BufferHandle, usize, u32, u32) override {}
+    void bindComputePipeline(PipelineHandle) override {}
+    void dispatch(u32, u32, u32) override {}
+    void dispatchIndirect(BufferHandle, usize) override {}
 };
 
 void requireOk(const Result<void>& result) {

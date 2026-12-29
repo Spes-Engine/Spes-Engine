@@ -1,6 +1,6 @@
-# PBR rendering, IBL, shadows, bloom, tonemapping and FXAA (v0.10.0)
+# PBR rendering, IBL, shadows, GPU culling, bloom, tonemapping and FXAA (v0.12.0)
 
-`engine/render` implements the glTF 2.0 metallic-roughness shading model, image-based lighting built at load time, cascaded directional shadows, HDR bloom, tonemapping and FXAA. All lighting is computed in **linear HDR**; sRGB decoding of material textures is done by the hardware sampler and sRGB encoding of the final image by the swapchain format. Phase D ("Look") is complete; **temporal AA (TAA) is the next AA step** (it needs motion vectors and history buffers).
+`engine/render` implements the glTF 2.0 metallic-roughness shading model, image-based lighting built at load time, cascaded directional shadows, GPU frustum culling with indirect draws, HDR bloom, tonemapping and FXAA. All lighting is computed in **linear HDR**; sRGB decoding of material textures is done by the hardware sampler and sRGB encoding of the final image by the swapchain format. Phase D ("Look") is complete; **temporal AA (TAA) is the next AA step** (it needs motion vectors and history buffers).
 
 ## Conventions
 
@@ -48,12 +48,41 @@ IBL data is generated on the GPU **at load time** using fullscreen-triangle frag
 
 Ambient IBL is `(kD * diffuseColor * irradiance + prefiltered * (F0 * brdf.x + brdf.y)) * occlusion * environmentIntensity`, with `F_ibl = fresnelSchlick(NdotV, F0)` and `kD = (1 - F_ibl) * (1 - metallic)`.
 
+## GPU frustum culling (`engine/render/src/frustum_culling.cpp`, `src/gpu_instances.cpp`, `shaders/cull.slang`)
+
+The scene pass can be driven entirely by the GPU. `GpuInstances` merges all meshes referenced by a scene
+into one vertex/index buffer, uploads a `GpuMeshInfo` (16 bytes: `indexCount`, `firstIndex`, `vertexOffset`,
+`pad`) per mesh, and owns a per-frame-slot ring of instance buffers plus persistent count and command buffers
+(imported into `RenderGraph`; transient buffers are the follow-up). Each `GpuInstance` is 96 bytes: four model
+matrix columns, a world-space `boundingSphere` (`xyz`, `radius`), `meshIndex`, `materialIndex`, `flags`, `pad`.
+
+`FrustumCulling::extractPlanes(viewProj)` derives six normalized clip-space planes with inward-pointing
+normals from the reverse-Z view-projection matrix (`-w <= x <= w`, `-w <= y <= w`, `0 <= z <= w`). Because
+`perspectiveReverseZ` is infinite-far (`z = 0` is the far plane and `z = w` is the near plane), the near
+plane is `w - z >= 0` and the sixth slot is a permissive infinite-far sentinel. `cullInstancesReference()`
+is the CPU reference used by tests. `cull.slang` runs one thread per instance (`[numthreads(64, 1, 1)]`),
+keeps an instance when `dot(plane.xyz, center) + plane.w + radius >= 0` for all six planes, atomically
+increments the visible count with `InterlockedAdd` and writes a 20-byte `DrawIndexedIndirectCommand` whose
+`firstInstance` is the instance index. Zeroed command slots are no-op draws, so the fallback path simply
+issues one `drawIndexedIndirect` per instance.
+
+The three graph passes around the scene are `cull_clear` (count and commands in `CopyDest`), `cull`
+(instances and mesh info in `ShaderRead`, count and commands in `ShaderWrite`) and the `scene` pass reading
+the count and commands in `IndirectArgument`. When `DeviceInfo::drawIndirectCount` is true, the scene uses
+`drawIndexedIndirectCount`; otherwise it falls back to the `drawIndexedIndirect` loop. In the instanced
+`pbr.slang` path, `SV_InstanceID` indexes the bindless instance buffer, supplying the model matrix, material
+index and flags; the shader also uses `nointerpolation` varyings so per-instance data reaches the fragment
+stage. `PbrRenderer::Options::gpuCulling` defaults to true; CPU-driven draws remain available for comparison.
+Shadow cascades remain CPU-driven in this release. `samples/pbr` and `samples/cube` toggle GPU culling with
+`G` and draw a 4096-instance grid, logging the visible count at the end of `--frames=N`.
+
 ## HDR pipeline, bloom, tonemapping and FXAA
 
-`PbrRenderer` builds the PBR, skybox and shadow pipelines and owns the `FrameUploadRing` and read-only materials buffer. `Bloom` (`src/bloom.cpp`) and `Fxaa` (`src/fxaa.cpp`) own their fragment pipelines, clamp samplers and push-constant blocks. Each frame in `RenderGraph` is 8 passes:
+`PbrRenderer` builds the PBR, skybox, shadow and cull pipelines and owns the `FrameUploadRing` and read-only materials buffer. `Bloom` (`src/bloom.cpp`) and `Fxaa` (`src/fxaa.cpp`) own their fragment pipelines, clamp samplers and push-constant blocks. Each frame in `RenderGraph` has 8 passes (10 when GPU culling is enabled):
 
 1. `shadowCascade0..3`: depth-only draws into one layer each of the imported `D32Float` shadow array (see above).
-2. `scene`: reads the shadow array; writes a transient `RGBA16Float` HDR color target plus a `D32Float` depth target. The fullscreen-triangle skybox runs first with depth test/write disabled, then opaque meshes with reverse-Z depth (`GreaterEqual`, clear 0) and cascade PCF shadowing.
+1a. `cull_clear` and `cull` (optional): zero the count/command buffers, then dispatch `cull.slang` (see above).
+2. `scene`: reads the shadow array; writes a transient `RGBA16Float` HDR color target plus a `D32Float` depth target. The fullscreen-triangle skybox runs first with depth test/write disabled, then opaque meshes with reverse-Z depth (`GreaterEqual`, clear 0) and cascade PCF shadowing — either CPU-driven draws or one indirect draw from the GPU culling results.
 3. `bloom`: reads HDR and runs a **soft-knee threshold** in linear HDR (`threshold`, `thresholdEV`, `softKnee`; effective threshold `threshold * 2^thresholdEV`), a 13-tap dual-filter downsample chain of ~5 levels and a 3×3 tent upsample chain on `RGBA16Float` render-graph transients. The result is a half-resolution bloom texture (`BloomTargets::result`). No compute shaders.
 4. `composite-tonemap`: reads HDR + bloom, adds `bloom * intensity` (`0` is a no-op), applies exposure and tonemaps into a transient **linear `RGBA8Unorm`** LDR texture (`Bloom::drawComposite`). Writing linear values to a linear LDR target preserves the v0.9.0 convention; the sRGB backbuffer encodes on final write.
 5. `fxaa`: reads the LDR texture and writes the backbuffer with an FXAA 3.11-style single fragment pass (luma edge detection, directional search, `quality` in [0, 1]; `enabled = false` is a plain copy).
@@ -72,8 +101,12 @@ Global bindless set 0 (see `docs/rhi.md`):
 | 3 | `StructuredBuffer<FrameConstants> g_frames[]` | One per-frame constants block, uploaded via `FrameUploadRing` |
 | 4 | `StructuredBuffer<MaterialData> g_materials[]` | Read-only array of all materials, uploaded once |
 | 5 | `Texture2DArray g_shadowArrays[]` | `D32Float` cascade arrays; `bindlessIndex(TextureHandle)` for `arrayLayers > 1, cube == false` |
+| 6 | `StructuredBuffer<GpuInstance> g_instances[]` | 96-byte GPU instances (vertex shader and `cull.slang`) |
+| 7 | `RWByteAddressBuffer g_commands[]` | GPU-written `DrawIndexedIndirectCommand` array |
+| 8 | `RWByteAddressBuffer g_counters[]` | GPU-written visible draw count |
+| 9 | `StructuredBuffer<GpuMeshInfo> g_meshes[]` | 16-byte per-mesh indirect draw metadata |
 
-Buffers at bindings 3 and 4 share the same bindless slot allocation (`bindlessIndex(BufferHandle)`); push constants carry the active slot index for each. Shaders index with `NonUniformResourceIndex` on the descriptor index and a constant element index (`[0]` for the frame block, `g_pc.materialIndex` for the material). `FrameConstants` is 560 bytes and `MaterialData` is 80 bytes, both std430/float4 aligned; `PbrPushConstants` and `ShadowPushConstants` are 80 and 128 bytes (the RHI push-constant limit).
+Every storage buffer binding shares the same bindless slot allocation (`bindlessIndex(BufferHandle)`); push constants carry the active slot index for each. Shaders index with `NonUniformResourceIndex` on the descriptor index and an element index (`[0]` for the frame block, `input.materialIndex` for the material in the instanced path). `FrameConstants` is 560 bytes, `MaterialData` is 80 bytes, `GpuInstance` is 96 bytes and `GpuMeshInfo` is 16 bytes, all std430/float4 aligned; `PbrPushConstants`, `CullPushConstants` and `ShadowPushConstants` are 96, 128 and 128 bytes (the RHI push-constant limit).
 
 `FrameConstants` carries `viewProjCols[4]`, `invViewProjCols[4]`, `cameraPosition.xyz` + `environmentIntensity`, `lightDirection.xyz` + `lightIntensity`, `lightColor.rgb` + `shadowFactor`, `renderParams` (`exposureEV`, `tonemapOperator`, `prefilteredMipCount`, packed shadow flags), `cascadeViewProjCols[4][4]`, `cascadePlanes[2]`, `shadowParams`, `cascadeTexelDepthScale`, the shadow array/sampler indices, `cascadeCount`, and the IBL/sampler bindless indices. `MaterialData` carries linear `baseColorFactor` (alpha = `alphaCutoff`), `emissiveFactorStrength` (alpha = `occlusionStrength`), five texture bindless indices, and `params` (`metallicFactor`, `roughnessFactor`, `normalScale`, `samplerIndex`).
 

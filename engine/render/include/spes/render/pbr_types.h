@@ -61,15 +61,18 @@ struct alignas(16) MaterialData {
 };
 static_assert(sizeof(MaterialData) == 80, "unexpected MaterialData size");
 
-// Push constants for the PBR mesh shader (<= 128 bytes).
+// Push constants for the PBR mesh shader (<= 128 bytes). When bit 2 of `flags` is set, the vertex
+// shader reads its transform, material and flags from the GPU instance buffer at `instanceBufferIndex`.
 struct PbrPushConstants {
     Vec4 modelCols[4];
     u32 frameBufferIndex;
     u32 materialBufferIndex;
     u32 materialIndex;
-    u32 flags;  // bit 0 = alphaMask, bit 1 = doubleSided
+    u32 flags;  // bit 0 = alphaMask, bit 1 = doubleSided, bit 2 = instanced (GPU culling)
+    u32 instanceBufferIndex;
+    u32 pad[3] = {0, 0, 0};
 };
-static_assert(sizeof(PbrPushConstants) == 80, "unexpected PbrPushConstants size");
+static_assert(sizeof(PbrPushConstants) == 96, "unexpected PbrPushConstants size");
 
 // Push constants for the fullscreen-triangle skybox pass (set 0, binding 2 + 1 + 3).
 struct SkyboxPushConstants {

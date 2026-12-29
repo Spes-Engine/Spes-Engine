@@ -1,5 +1,6 @@
-// Spinning textured cube with reverse-Z depth testing and a fly camera: end-to-end test of the RHI
-// (bindless samplers/textures, mipmaps), the render graph, and the render module.
+// Grid of spinning textured cubes with reverse-Z depth testing and GPU frustum culling: end-to-end
+// test of the RHI (compute, indirect draws, bindless samplers/textures, mipmaps), the render graph,
+// and the render module.
 //
 //   spes_sample_cube [--frames=N] [--validation] [--dump-graph]
 //
@@ -8,11 +9,12 @@
 //   --dump-graph   print the render graph's debug description for the first frame
 //
 // Controls (when --frames is not set): WASD to move, hold right mouse button and drag to look,
-// Shift to sprint, Esc to quit.
+// Shift to sprint, 'G' toggles GPU frustum culling, Esc to quit.
 //
 // Exit codes: 0 success, 1 failure, 77 skipped (no window system or no Vulkan device; set
 // SPES_REQUIRE_GPU=1 to make that a failure).
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -32,8 +34,11 @@
 #include "spes/platform/window.h"
 #include "spes/render/camera.h"
 #include "spes/render/checkerboard.h"
+#include "spes/render/frustum_culling.h"
+#include "spes/render/gpu_instances.h"
 #include "spes/render/mesh.h"
 #include "spes/render/render_graph.h"
+#include "spes/render/render_shaders.h"
 #include "spes/render/upload.h"
 #include "spes/render/vertex.h"
 #include "spes/rhi_vulkan/vulkan_device.h"
@@ -45,6 +50,20 @@ namespace {
 constexpr int kExitSkipped = 77;
 constexpr u32 kCheckerSize = 256;
 constexpr u32 kCheckerCells = 8;
+constexpr u32 kGridColumns = 64;
+constexpr u32 kGridRows = 64;
+constexpr f32 kGridSpacing = 0.9f;
+constexpr u32 kCubeCount = kGridColumns * kGridRows;  // 4096 instances
+
+// Matches the 80-byte push constant block in samples/cube/shaders/mesh_instanced.slang.
+struct CubeInstancePushConstants {
+    Vec4 viewProjCols[4];
+    u32 textureIndex = rhi::kInvalidBindlessIndex;
+    u32 samplerIndex = rhi::kInvalidBindlessIndex;
+    u32 instanceBufferIndex = rhi::kInvalidBindlessIndex;
+    u32 pad = 0;
+};
+static_assert(sizeof(CubeInstancePushConstants) == 80, "unexpected push constant size");
 
 bool envIsSet(const char* name) {
 #if defined(_WIN32)
@@ -166,15 +185,29 @@ int main(int argc, char** argv) {
 
         AllocatorResource resource(defaultAllocator());
         std::vector<u32> code;
-        const std::string shaderPath = std::string(SPES_SAMPLE_SHADER_DIR) + "/mesh.spv";
+        const std::string shaderPath = std::string(SPES_SAMPLE_SHADER_DIR) + "/mesh_instanced.spv";
         if (!loadSpirv(shaderPath, code)) {
             SPES_LOG_ERROR("sample", "cannot read the shader %s", shaderPath.c_str());
             exitCode = 1;
         }
-
+        std::vector<u32> cullCode;
+#ifdef SPES_RENDER_SHADER_DIR
+        Result<std::vector<u32>> cullResultCode = render::readRenderSpirv("cull");
+        if (!cullResultCode) {
+            SPES_LOG_ERROR("sample", "cannot read the cull shader: %s", cullResultCode.error().message);
+            exitCode = 1;
+        } else {
+            cullCode = std::move(cullResultCode.value());
+        }
+#else
+        SPES_LOG_ERROR("sample", "render shaders were not compiled (no slangc)");
+        exitCode = 1;
+#endif
         rhi::ShaderHandle shader;
         rhi::PipelineHandle pipeline;
-        render::Mesh mesh;
+        rhi::ShaderHandle cullShader;
+        rhi::PipelineHandle cullPipeline;
+        std::unique_ptr<render::GpuInstances> gpuInstances;
         rhi::TextureHandle checker;
         rhi::SamplerHandle sampler;
         u32 textureIndex = rhi::kInvalidBindlessIndex;
@@ -189,14 +222,16 @@ int main(int argc, char** argv) {
                 shader = shaderResult.value();
                 rhi::GraphicsPipelineDesc pipelineDesc;
                 pipelineDesc.vertexShader = shader;
+                pipelineDesc.vertexEntry = "vsMain";
                 pipelineDesc.fragmentShader = shader;
+                pipelineDesc.fragmentEntry = "fsMain";
                 pipelineDesc.colorFormats[0] = swapchainInfo.format;
                 pipelineDesc.colorFormatCount = 1;
                 pipelineDesc.depthFormat = rhi::Format::D32Float;
                 pipelineDesc.depthTest = true;
                 pipelineDesc.depthWrite = true;
                 pipelineDesc.depthCompare = rhi::CompareOp::GreaterEqual;
-                pipelineDesc.pushConstantBytes = sizeof(render::MeshPushConstants);
+                pipelineDesc.pushConstantBytes = sizeof(CubeInstancePushConstants);
                 render::setupVertexLayout(pipelineDesc, /*includeTangent=*/false);
                 const Result<rhi::PipelineHandle> pipelineResult =
                     device.createGraphicsPipeline(pipelineDesc);
@@ -208,14 +243,31 @@ int main(int argc, char** argv) {
                     pipeline = pipelineResult.value();
                 }
             }
+            const Result<rhi::ShaderHandle> cullShaderResult = device.createShader(
+                {.code = cullCode.data(), .codeSizeBytes = cullCode.size() * sizeof(u32)});
+            if (!cullShaderResult) {
+                SPES_LOG_ERROR("sample", "createShader(cull) failed: %s", cullShaderResult.error().message);
+                exitCode = 1;
+            } else {
+                cullShader = cullShaderResult.value();
+                const Result<rhi::PipelineHandle> cullResult =
+                    device.createComputePipeline({.computeShader = cullShader,
+                                                  .entry = "main",
+                                                  .pushConstantBytes = sizeof(render::CullPushConstants),
+                                                  .debugName = "gpu_frustum_cull"});
+                if (!cullResult) {
+                    SPES_LOG_ERROR("sample", "createComputePipeline failed: %s", cullResult.error().message);
+                    exitCode = 1;
+                } else {
+                    cullPipeline = cullResult.value();
+                }
+            }
 
             const render::MeshData cubeData = render::createCubeMeshData(resource);
             const Result<render::Mesh> meshResult = render::uploadMesh(device, cubeData, "cube");
             if (!meshResult) {
                 SPES_LOG_ERROR("sample", "uploadMesh failed: %s", meshResult.error().message);
                 exitCode = 1;
-            } else {
-                mesh = meshResult.value();
             }
 
             const std::pmr::vector<u8> pixels =
@@ -254,6 +306,34 @@ int main(int argc, char** argv) {
                 SPES_LOG_ERROR("sample", "resource has no bindless index");
                 exitCode = 1;
             }
+
+            if (exitCode == 0) {
+                gpuInstances = std::make_unique<render::GpuInstances>(device, resource);
+                std::array<render::MeshData, 1> meshes{cubeData};
+                if (const Result<void> set = gpuInstances->setMeshes(meshes); !set) {
+                    SPES_LOG_ERROR("sample", "GpuInstances::setMeshes failed: %s", set.error().message);
+                    exitCode = 1;
+                } else {
+                    std::vector<render::GpuInstance> items;
+                    items.reserve(kCubeCount);
+                    for (u32 row = 0; row < kGridRows; ++row) {
+                        for (u32 col = 0; col < kGridColumns; ++col) {
+                            const Vec3 position(
+                                (static_cast<f32>(col) - 0.5f * (kGridColumns - 1u)) * kGridSpacing, -0.5f,
+                                (static_cast<f32>(row) - 0.5f * (kGridRows - 1u)) * kGridSpacing);
+                            const f32 angle = static_cast<f32>((row + col) % 8u) * 0.25f;
+                            const Mat4 model = translation(position) * sample::rotateY(angle) *
+                                               scaling(Vec3(0.7f, 0.7f, 0.7f));
+                            items.push_back(
+                                render::makeGpuInstance(model, 0u, 0u, 0u, Vec3(0.0f, 0.0f, 0.0f), 0.87f));
+                        }
+                    }
+                    if (const Result<void> up = gpuInstances->upload(items); !up) {
+                        SPES_LOG_ERROR("sample", "GpuInstances::upload failed: %s", up.error().message);
+                        exitCode = 1;
+                    }
+                }
+            }
         }
 
         // One command list per frame in flight; the device guarantees the list for frameSlot() is idle.
@@ -277,6 +357,7 @@ int main(int argc, char** argv) {
         bool running = exitCode == 0;
         bool needsResize = false;
         bool resizedWindow = false;
+        bool gpuCulling = true;
 
         while (running) {
             Event event;
@@ -287,6 +368,9 @@ int main(int argc, char** argv) {
                     needsResize = true;
                 }
                 input.processEvent(event);
+            }
+            if (input.wasKeyPressed(KeyCode::G)) {
+                gpuCulling = !gpuCulling;
             }
             if (input.quitRequested() || input.wasKeyPressed(KeyCode::Escape)) {
                 running = false;
@@ -333,11 +417,13 @@ int main(int argc, char** argv) {
             }
             input.endFrame();
 
-            const Mat4 model = sample::rotateY(time * 0.8f);
             const Mat4 viewProj =
                 camera.viewProjectionMatrix(static_cast<f32>(pixelWidth) / static_cast<f32>(pixelHeight));
-            const render::MeshPushConstants constants =
-                render::makeMeshPushConstants(viewProj * model, model, textureIndex, samplerIndex);
+            if (const Result<void> up = gpuInstances->upload(gpuInstances->instances()); !up) {
+                SPES_LOG_ERROR("sample", "GpuInstances::upload failed: %s", up.error().message);
+                exitCode = 1;
+                break;
+            }
 
             graph.beginFrame();
             const render::GraphTexture target =
@@ -347,11 +433,74 @@ int main(int argc, char** argv) {
                                              .format = rhi::Format::D32Float,
                                              .usage = rhi::TextureUsage::DepthStencil};
             const render::GraphTexture depth = graph.createTexture("depth", depthDesc);
+
+            const render::GraphBuffer gbInstances = graph.importBuffer(
+                "gpu_instances", gpuInstances->instanceBuffer(), rhi::ResourceState::ShaderRead);
+            const render::GraphBuffer gbMeshInfo = graph.importBuffer(
+                "gpu_mesh_info", gpuInstances->meshBuffer(), rhi::ResourceState::ShaderRead);
+            const rhi::ResourceState cullFinal =
+                gpuCulling ? rhi::ResourceState::IndirectArgument : rhi::ResourceState::CopyDest;
+            const render::GraphBuffer gbCount =
+                graph.importBuffer("gpu_visible_count", gpuInstances->countBuffer(), cullFinal);
+            const render::GraphBuffer gbCommands =
+                graph.importBuffer("gpu_draw_commands", gpuInstances->commandBuffer(), cullFinal);
+
+            render::CullPushConstants cullPc{};
+            cullPc.instanceCount = gpuInstances->instanceCount();
+            cullPc.instanceBufferIndex = gpuInstances->instanceBufferIndex();
+            cullPc.meshBufferIndex = gpuInstances->meshBufferIndex();
+            cullPc.commandBufferIndex = gpuInstances->commandBufferIndex();
+            cullPc.countBufferIndex = gpuInstances->countBufferIndex();
+            cullPc.frustum = render::FrustumCulling::extractPlanes(viewProj);
+            if (gpuCulling) {
+                graph.addPass(
+                    "cull_clear",
+                    [&](render::PassBuilder& pass) {
+                        pass.write(gbCount, rhi::ResourceState::CopyDest);
+                        pass.write(gbCommands, rhi::ResourceState::CopyDest);
+                    },
+                    [&](render::PassContext& context) {
+                        context.commands.clearBuffer(gpuInstances->countBuffer(), 0);
+                        context.commands.clearBuffer(gpuInstances->commandBuffer(), 0);
+                    });
+                const u32 groups =
+                    (cullPc.instanceCount + render::kCullWorkgroupSize - 1u) / render::kCullWorkgroupSize;
+                graph.addPass(
+                    "cull",
+                    [&](render::PassBuilder& pass) {
+                        pass.read(gbInstances, rhi::ResourceState::ShaderRead);
+                        pass.read(gbMeshInfo, rhi::ResourceState::ShaderRead);
+                        pass.readWrite(gbCount, rhi::ResourceState::ShaderWrite);
+                        pass.write(gbCommands, rhi::ResourceState::ShaderWrite);
+                    },
+                    [&, cullPc, groups](render::PassContext& context) {
+                        context.commands.bindComputePipeline(cullPipeline);
+                        context.commands.setPushConstants(&cullPc, sizeof(cullPc));
+                        context.commands.dispatch(groups, 1, 1);
+                    });
+            }
+
+            CubeInstancePushConstants constants{};
+            for (u32 i = 0; i < 4; ++i) {
+                constants.viewProjCols[i] = viewProj.cols[i];
+            }
+            constants.textureIndex = textureIndex;
+            constants.samplerIndex = samplerIndex;
+            constants.instanceBufferIndex = gpuInstances->instanceBufferIndex();
+            const std::pmr::vector<u32> cpuVisible =
+                gpuCulling ? std::pmr::vector<u32>(&resource)
+                           : render::FrustumCulling::cullInstancesReference(gpuInstances->instances(),
+                                                                            cullPc.frustum, resource);
+
             graph.addPass(
-                "cube",
+                "cubes",
                 [&](render::PassBuilder& pass) {
                     pass.write(target);
                     pass.write(depth, rhi::ResourceState::DepthWrite);
+                    if (gpuCulling) {
+                        pass.read(gbCommands, rhi::ResourceState::IndirectArgument);
+                        pass.read(gbCount, rhi::ResourceState::IndirectArgument);
+                    }
                 },
                 [&](render::PassContext& context) {
                     rhi::RenderPassDesc pass;
@@ -365,9 +514,27 @@ int main(int argc, char** argv) {
                     context.commands.beginRendering(pass);
                     context.commands.bindPipeline(pipeline);
                     context.commands.setPushConstants(&constants, sizeof(constants));
-                    context.commands.bindVertexBuffer(0, mesh.vertexBuffer, 0);
-                    context.commands.bindIndexBuffer(mesh.indexBuffer, rhi::IndexType::Uint32, 0);
-                    context.commands.drawIndexed(mesh.indexCount, 1, 0, 0, 0);
+                    const render::Mesh& merged = gpuInstances->mergedMesh();
+                    context.commands.bindVertexBuffer(0, merged.vertexBuffer, 0);
+                    context.commands.bindIndexBuffer(merged.indexBuffer, rhi::IndexType::Uint32, 0);
+                    if (gpuCulling) {
+                        constexpr u32 kStride = sizeof(rhi::DrawIndexedIndirectCommand);
+                        if (device.info().drawIndirectCount) {
+                            context.commands.drawIndexedIndirectCount(gpuInstances->commandBuffer(), 0,
+                                                                      gpuInstances->countBuffer(), 0,
+                                                                      gpuInstances->instanceCount(), kStride);
+                        } else {
+                            for (u32 i = 0; i < gpuInstances->instanceCount(); ++i) {
+                                context.commands.drawIndexedIndirect(gpuInstances->commandBuffer(),
+                                                                     static_cast<usize>(i) * kStride, 1,
+                                                                     kStride);
+                            }
+                        }
+                    } else {
+                        for (u32 index : cpuVisible) {
+                            context.commands.drawIndexed(merged.indexCount, 1, 0, 0, index);
+                        }
+                    }
                     context.commands.endRendering();
                 });
             if (const Result<void> compiled = graph.compile(); !compiled) {
@@ -406,12 +573,24 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (maxFrames > 0 && exitCode == 0) {
+            const render::FrustumPlanes finalFrustum =
+                render::FrustumCulling::extractPlanes(camera.viewProjectionMatrix(
+                    static_cast<f32>(window.pixelWidth()) / static_cast<f32>(window.pixelHeight())));
+            const std::pmr::vector<u32> visible = render::FrustumCulling::cullInstancesReference(
+                gpuInstances->instances(), finalFrustum, resource);
+            SPES_LOG_INFO("sample", "gpu culling=%s: %zu / %u visible instances", gpuCulling ? "on" : "off",
+                          visible.size(), gpuInstances->instanceCount());
+        }
+
         device.waitIdle();
         commandLists.clear();
+        gpuInstances.reset();
         device.destroySampler(sampler);
         device.destroyTexture(checker);
-        render::destroyMesh(device, mesh);
+        device.destroyPipeline(cullPipeline);
         device.destroyPipeline(pipeline);
+        device.destroyShader(cullShader);
         device.destroyShader(shader);
         device.destroySwapchain(swapchain);
 

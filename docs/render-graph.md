@@ -1,9 +1,9 @@
 # Render graph
 
-`engine/render` (`spes::render`, depends on `core` and `rhi`) contains a small, single-threaded **render
-graph**. Passes declare which resources they read and write; the graph validates the declarations, culls
-work nobody needs, emits the resource-state transitions, and manages transient textures. Rendering code
-no longer calls `CommandList::transition()` by hand.
+`engine/render` (`spes::render`, depends on `core`, `math`, `rhi`, `assets`, `shader`) contains a small,
+single-threaded **render graph**. Passes declare which resources they read and write; the graph validates the
+declarations, culls work nobody needs, emits the resource-state transitions, and manages transient textures.
+Rendering code no longer calls `CommandList::transition()` by hand.
 
 ## A frame
 
@@ -43,7 +43,9 @@ slot.
   `finalState`, the state the graph leaves the resource in at the end of the frame. For the swapchain
   backbuffer use `RenderTarget`; `Device::endFrame()` performs the `Present` transition itself.
 - **Transient** textures (`createTexture`) belong to the graph. They are created when the graph executes,
-  recycled from a pool, and never exist if no surviving pass uses them. There are no transient buffers yet.
+  recycled from a pool, and never exist if no surviving pass uses them. There are no transient buffers yet;
+  persistent buffers (for example the GPU culling count, command and instance buffers owned by
+  `GpuInstances`) are imported with `importBuffer` instead.
 
 ## Passes
 
@@ -58,15 +60,20 @@ slot.
 | `markSideEffect()` | never cull this pass | |
 
 A `readWrite()` access supplies its own write within the pass (for example the multi-step bloom chain on
-transients), so it does not require a producer in an earlier pass. Depth passes pass `DepthWrite` /
-`DepthRead` explicitly. A typical 3D pass declares its color target with
-`write(color)` and a transient `D32Float` depth texture (sized to match the backbuffer) with
-`write(depth, rhi::ResourceState::DepthWrite)`, then attaches both to `RenderPassDesc` with
-`depthAttachment.clearDepth = 0.0f` (reverse-Z) and a pipeline with `depthTest`, `depthWrite` and
+transients, or the atomic visible-count increment in `cull.slang`), so it does not require a producer in an
+earlier pass. Buffers have no `RenderTarget` state: pass `CopyDest`, `ShaderWrite` or `IndirectArgument`
+explicitly as needed. Depth passes pass `DepthWrite` / `DepthRead` explicitly. A typical 3D pass declares
+its color target with `write(color)` and a transient `D32Float` depth texture (sized to match the
+backbuffer) with `write(depth, rhi::ResourceState::DepthWrite)`, then attaches both to `RenderPassDesc`
+with `depthAttachment.clearDepth = 0.0f` (reverse-Z) and a pipeline with `depthTest`, `depthWrite` and
 `CompareOp::GreaterEqual`. See `samples/cube/main.cpp`.
 
 The execute callback receives a `PassContext` with the `commands` list and `texture(id)` / `buffer(id)`,
-which return the real RHI handles. It calls `beginRendering()`, draws, copies and so on itself.
+which return the real RHI handles. It calls `beginRendering()`, draws, copies, dispatches compute work and
+so on itself. Compute passes are ordinary passes in declaration order; a GPU culling chain is three passes:
+`cull_clear` writes the count and command buffers in `CopyDest`, `cull` reads the instance/mesh buffers in
+`ShaderRead` and writes the count/commands in `ShaderWrite`, and `scene` reads the count/commands in
+`IndirectArgument`.
 
 Pass records and the closures are stored in a per-frame arena (`ArenaFunction`), reset by `beginFrame()`, so
 a steady-state frame does not allocate from the heap.
