@@ -5,6 +5,7 @@ set(SPES_GPU_TEST_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 
 add_executable(spes_gpu_tests
     test_compute_culling_gpu.cpp
+    test_meshlets_gpu.cpp
     test_pbr_gpu.cpp
     test_render_graph_gpu.cpp
     test_textured_mesh_gpu.cpp

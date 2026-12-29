@@ -2,17 +2,21 @@
 // glTF model, lit by one directional light and image-based lighting, rendered into HDR and tonemapped.
 //
 //   spes_sample_pbr [--assets=<root> --model=<name>] [--environment=<file.hdr>]
-//                   [--frames=N] [--validation] [--dump-graph]
+//                   [--frames=N] [--meshlets=auto|mesh|fallback] [--validation] [--dump-graph]
 //
 //   --assets / --model  load an imported glTF model instead of the default sphere grid
 //   --environment       Radiance .hdr equirectangular environment (default: procedural sky)
 //   --frames=N          deterministic orbit camera, resizes halfway, exits (smoke test mode)
+//   --meshlets          meshlet draw path: auto (mesh shaders when supported, else fallback indirect),
+//                       mesh (task+mesh shaders, requires VK_EXT_mesh_shader), fallback (compute cull
+//                       + indirect draws)
 //   --validation        enable the Vulkan validation layer
 //   --dump-graph        print the render graph's debug description for the first frame
 //
 // Controls (when --frames is not set): the fly camera from samples/common/fly_camera.h,
 // '[' / ']' adjust exposure in EV steps, 'T' cycles the tonemap operator, 'G' toggles GPU frustum
-// culling (count-driven vs CPU draws), Esc quits.
+// culling (count-driven vs CPU draws), 'M' cycles the meshlet path (Auto -> ForceMesh -> ForceFallback),
+// Esc quits.
 // Exit codes: 0 success, 1 failure, 77 skipped (no window system or no Vulkan device; set
 // SPES_REQUIRE_GPU=1 to make that a failure).
 #include <algorithm>
@@ -249,6 +253,18 @@ int main(int argc, char** argv) {
     u32 maxFrames = 0;  // 0 = run until the window is closed
     bool validation = false;
     bool dumpGraph = false;
+    render::MeshletPath meshletPath = render::MeshletPath::Auto;
+    const auto meshletPathName = [](render::MeshletPath p) {
+        switch (p) {
+        case render::MeshletPath::Auto:
+            return "auto";
+        case render::MeshletPath::ForceMesh:
+            return "mesh";
+        case render::MeshletPath::ForceFallback:
+            return "fallback";
+        }
+        return "auto";
+    };
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--assets=", 9) == 0) {
             assetsRoot = argv[i] + 9;
@@ -262,10 +278,23 @@ int main(int argc, char** argv) {
             validation = true;
         } else if (std::strcmp(argv[i], "--dump-graph") == 0) {
             dumpGraph = true;
+        } else if (std::strncmp(argv[i], "--meshlets=", 11) == 0) {
+            const char* value = argv[i] + 11;
+            if (std::strcmp(value, "auto") == 0) {
+                meshletPath = render::MeshletPath::Auto;
+            } else if (std::strcmp(value, "mesh") == 0) {
+                meshletPath = render::MeshletPath::ForceMesh;
+            } else if (std::strcmp(value, "fallback") == 0) {
+                meshletPath = render::MeshletPath::ForceFallback;
+            } else {
+                std::fprintf(stderr, "invalid --meshlets value '%s' (expected auto, mesh or fallback)\n",
+                             value);
+                return 1;
+            }
         } else {
             std::fprintf(stderr,
                          "usage: %s [--assets=<root> --model=<name>] [--environment=<file.hdr>] "
-                         "[--frames=N] [--validation] [--dump-graph]\n",
+                         "[--frames=N] [--meshlets=auto|mesh|fallback] [--validation] [--dump-graph]\n",
                          argv[0]);
             return 1;
         }
@@ -530,13 +559,15 @@ int main(int argc, char** argv) {
 
         render::PbrRendererPtr renderer;
         if (exitCode == 0) {
-            auto rendererResult =
-                render::PbrRenderer::create(device, {.hdrFormat = rhi::Format::RGBA16Float,
-                                                     .depthFormat = rhi::Format::D32Float,
-                                                     .backbufferFormat = swapchainInfo.format,
-                                                     .materials = materials,
-                                                     .samplerIndex = materialSamplerIndex,
-                                                     .skySamplerIndex = skySamplerIndex});
+            render::PbrRendererDesc pbrDesc;
+            pbrDesc.hdrFormat = rhi::Format::RGBA16Float;
+            pbrDesc.depthFormat = rhi::Format::D32Float;
+            pbrDesc.backbufferFormat = swapchainInfo.format;
+            pbrDesc.materials = materials;
+            pbrDesc.samplerIndex = materialSamplerIndex;
+            pbrDesc.skySamplerIndex = skySamplerIndex;
+            pbrDesc.options.meshletPath = meshletPath;
+            auto rendererResult = render::PbrRenderer::create(device, pbrDesc);
             if (!rendererResult) {
                 SPES_LOG_ERROR("sample", "PbrRenderer::create failed: %s", rendererResult.error().message);
                 exitCode = 1;
@@ -654,6 +685,34 @@ int main(int argc, char** argv) {
                 gpuCulling = !gpuCulling;
                 renderer->setGpuCulling(gpuCulling);
             }
+            if (input.wasKeyPressed(KeyCode::M)) {
+                const render::MeshletPath current = renderer->meshletPath();
+                render::MeshletPath next = render::MeshletPath::Auto;
+                if (current == render::MeshletPath::Auto) {
+                    next = device.info().meshShadersSupported ? render::MeshletPath::ForceMesh
+                                                              : render::MeshletPath::ForceFallback;
+                } else if (current == render::MeshletPath::ForceMesh) {
+                    next = render::MeshletPath::ForceFallback;
+                }
+                if (const Result<void> switched = renderer->setMeshletPath(next); !switched) {
+                    SPES_LOG_WARN("sample", "meshlet path switch failed: %s", switched.error().message);
+                } else {
+                    const f32 aspect =
+                        static_cast<f32>(window.pixelWidth()) /
+                        static_cast<f32>(std::max<u32>(1u, static_cast<u32>(window.pixelHeight())));
+                    const render::FrustumPlanes keyFrustum =
+                        render::FrustumCulling::extractPlanes(camera.viewProjectionMatrix(aspect));
+                    const std::pmr::vector<u32> visibleMeshlets =
+                        render::FrustumCulling::cullMeshletsReference(gpuInstances->meshletCandidates(),
+                                                                      camera.position, keyFrustum, resource);
+                    SPES_LOG_INFO("sample",
+                                  "meshlet path=%s (active %s, requested %s): %zu / %u visible "
+                                  "meshlets (CPU reference)",
+                                  meshletPathName(next), meshletPathName(renderer->activeMeshletPath()),
+                                  meshletPathName(renderer->meshletPath()), visibleMeshlets.size(),
+                                  gpuInstances->meshletCandidateCount());
+                }
+            }
             if (!running) {
                 break;
             }
@@ -769,6 +828,29 @@ int main(int argc, char** argv) {
                 graph.importBuffer("gpu_visible_count", gpuInstances->countBuffer(), cullFinalState);
             const render::GraphBuffer gbCommands =
                 graph.importBuffer("gpu_draw_commands", gpuInstances->commandBuffer(), cullFinalState);
+            const bool meshletFallback = renderer->activeMeshletPath() == render::MeshletPath::ForceFallback;
+            const rhi::ResourceState mlCullFinal =
+                gpuCulling ? rhi::ResourceState::IndirectArgument : rhi::ResourceState::ShaderRead;
+            const render::GraphBuffer gbMeshletCandidates = graph.importBuffer(
+                "meshlet_candidates", gpuInstances->meshletCandidateBuffer(), rhi::ResourceState::ShaderRead);
+            const render::GraphBuffer gbMeshletVisible =
+                graph.importBuffer("meshlet_visible_indices", gpuInstances->meshletVisibleBuffer(),
+                                   rhi::ResourceState::ShaderRead);
+            const render::GraphBuffer gbMeshletCount =
+                graph.importBuffer("meshlet_visible_count", gpuInstances->meshletCountBuffer(), mlCullFinal);
+            const render::GraphBuffer gbMeshletCommands = graph.importBuffer(
+                "meshlet_draw_commands", gpuInstances->meshletCommandBuffer(), mlCullFinal);
+            const render::GraphBuffer gbMeshletTable = graph.importBuffer(
+                "meshlet_table", gpuInstances->meshletTableBuffer(), rhi::ResourceState::ShaderRead);
+            const render::GraphBuffer gbMeshletVertIdx =
+                graph.importBuffer("meshlet_vert_indices", gpuInstances->meshletVertexIndexBuffer(),
+                                   rhi::ResourceState::ShaderRead);
+            const render::GraphBuffer gbMeshletPackedTris =
+                graph.importBuffer("meshlet_packed_tris", gpuInstances->meshletPackedTriangleBuffer(),
+                                   rhi::ResourceState::ShaderRead);
+            const render::GraphBuffer gbMeshletSrcVerts =
+                graph.importBuffer("meshlet_source_verts", gpuInstances->meshletSourceVertexBuffer(),
+                                   rhi::ResourceState::ShaderRead);
             const render::FrustumPlanes frustum = render::FrustumCulling::extractPlanes(viewProj);
 
             for (u32 cascade = 0; cascade < render::kShadowCascadeCount; ++cascade) {
@@ -811,14 +893,45 @@ int main(int argc, char** argv) {
                     [&](render::PassContext& context) {
                         renderer->cullInstances(context.commands, *gpuInstances, frustum);
                     });
+                graph.addPass(
+                    "meshlet_cull_clear",
+                    [&](render::PassBuilder& pass) {
+                        pass.write(gbMeshletCount, rhi::ResourceState::CopyDest);
+                        pass.write(gbMeshletCommands, rhi::ResourceState::CopyDest);
+                    },
+                    [&](render::PassContext& context) {
+                        renderer->clearMeshletCullBuffers(context.commands, *gpuInstances);
+                    });
+                graph.addPass(
+                    "meshlet_cull",
+                    [&](render::PassBuilder& pass) {
+                        pass.read(gbMeshletCandidates, rhi::ResourceState::ShaderRead);
+                        pass.readWrite(gbMeshletCount, rhi::ResourceState::ShaderWrite);
+                        pass.write(gbMeshletCommands, rhi::ResourceState::ShaderWrite);
+                        pass.write(gbMeshletVisible, rhi::ResourceState::ShaderWrite);
+                    },
+                    [&](render::PassContext& context) {
+                        renderer->cullMeshlets(context.commands, *gpuInstances, camera.position, frustum);
+                    });
             }
             graph.addPass(
                 "scene",
                 [&](render::PassBuilder& pass) {
                     pass.read(shadowGraph, rhi::ResourceState::ShaderRead);
                     if (gpuCulling) {
-                        pass.read(gbCommands, rhi::ResourceState::IndirectArgument);
-                        pass.read(gbCount, rhi::ResourceState::IndirectArgument);
+                        if (meshletFallback) {
+                            pass.read(gbMeshletCommands, rhi::ResourceState::IndirectArgument);
+                            pass.read(gbMeshletCount, rhi::ResourceState::IndirectArgument);
+                        } else {
+                            pass.read(gbMeshletCount, rhi::ResourceState::ShaderRead);
+                            pass.read(gbMeshletVisible, rhi::ResourceState::ShaderRead);
+                            pass.read(gbMeshletCandidates, rhi::ResourceState::ShaderRead);
+                            pass.read(gbMeshletTable, rhi::ResourceState::ShaderRead);
+                            pass.read(gbMeshletVertIdx, rhi::ResourceState::ShaderRead);
+                            pass.read(gbMeshletPackedTris, rhi::ResourceState::ShaderRead);
+                            pass.read(gbMeshletSrcVerts, rhi::ResourceState::ShaderRead);
+                            pass.read(gbInstances, rhi::ResourceState::ShaderRead);
+                        }
                     }
                     pass.write(hdrColor);
                     pass.write(depth, rhi::ResourceState::DepthWrite);
@@ -827,7 +940,11 @@ int main(int argc, char** argv) {
                     renderer->beginScene(context.commands, context.texture(hdrColor), context.texture(depth));
                     renderer->drawSkybox(context.commands, environment.environmentCube);
                     if (gpuCulling) {
-                        renderer->drawInstancesIndirect(context.commands, *gpuInstances);
+                        if (meshletFallback) {
+                            renderer->drawMeshletsIndirect(context.commands, *gpuInstances);
+                        } else {
+                            renderer->drawMeshlets(context.commands, *gpuInstances);
+                        }
                     } else {
                         drawOpaque(context.commands, false);
                     }
@@ -904,6 +1021,11 @@ int main(int argc, char** argv) {
                 gpuInstances->instances(), finalFrustum, resource);
             SPES_LOG_INFO("sample", "gpu culling=%s: %zu / %u visible instances", gpuCulling ? "on" : "off",
                           visible.size(), gpuInstances->instanceCount());
+            const std::pmr::vector<u32> visibleMeshlets = render::FrustumCulling::cullMeshletsReference(
+                gpuInstances->meshletCandidates(), camera.position, finalFrustum, resource);
+            SPES_LOG_INFO("sample", "meshlets active=%s: %zu / %u visible meshlets (CPU reference)",
+                          meshletPathName(renderer->activeMeshletPath()), visibleMeshlets.size(),
+                          gpuInstances->meshletCandidateCount());
         }
 
         device.waitIdle();

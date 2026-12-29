@@ -37,6 +37,7 @@ FrameConstants makeFrameConstants(const Mat4& viewProj, Vec3 cameraPosition, Vec
 struct PbrRendererOptions {
     bool gpuCulling = true;
     bool forceFallbackIndirect = false;  // use drawIndexedIndirect loops even when count draws exist
+    MeshletPath meshletPath = MeshletPath::Auto;
 };
 
 struct PbrRendererDesc {
@@ -114,6 +115,36 @@ public:
                        const FrustumPlanes& frustum);
     void drawInstancesIndirect(rhi::CommandList& commands, const GpuInstances& instances);
 
+    // Meshlet rendering. Both paths share cull_meshlets.slang (compute frustum + cone culling of
+    // instance-meshlet candidates into compacted 20-byte commands, visible candidate indices and a
+    // visible count):
+    //  - ForceFallback: drawMeshletsIndirect() draws the compacted commands through pbr.slang's
+    //    vsMain/fsMain and the meshlet flat index buffer (inside the scene pass).
+    //  - ForceMesh: drawMeshlets() runs meshlet_task.slang -> meshlet_mesh.slang (one mesh workgroup
+    //    per visible meshlet) with pbr.slang's fsMain as the fragment stage (inside the scene pass).
+    // Auto resolves to ForceMesh when DeviceInfo::meshShadersSupported is true, ForceFallback
+    // otherwise. Creating with ForceMesh or switching to ForceMesh without device support fails
+    // with ErrorCode::Unsupported.
+    MeshletPath meshletPath() const { return m_options.meshletPath; }
+    MeshletPath activeMeshletPath() const {
+        if (m_options.meshletPath == MeshletPath::Auto) {
+            return m_device.info().meshShadersSupported ? MeshletPath::ForceMesh : MeshletPath::ForceFallback;
+        }
+        return m_options.meshletPath;
+    }
+    Result<void> setMeshletPath(MeshletPath path);
+
+    // clearMeshletCullBuffers() must run before cullMeshlets() with the meshlet count and command
+    // buffers in CopyDest. cullMeshlets() requires the candidate buffer in ShaderRead and the count,
+    // command and visible-index buffers in ShaderWrite. drawMeshletsIndirect() needs count/command
+    // buffers in IndirectArgument; drawMeshlets() needs count, visible-index and candidate buffers
+    // (and the static meshlet/instance/frame/material buffers) in ShaderRead.
+    void clearMeshletCullBuffers(rhi::CommandList& commands, const GpuInstances& instances);
+    void cullMeshlets(rhi::CommandList& commands, const GpuInstances& instances, Vec3 cameraPosition,
+                      const FrustumPlanes& frustum);
+    void drawMeshletsIndirect(rhi::CommandList& commands, const GpuInstances& instances);
+    void drawMeshlets(rhi::CommandList& commands, const GpuInstances& instances);
+
     u32 frameBufferIndex() const { return m_frameBufferIndex; }
     u32 materialBufferIndex() const { return m_materialBufferIndex; }
 
@@ -128,11 +159,16 @@ private:
     rhi::ShaderHandle m_tonemapShader;
     rhi::ShaderHandle m_shadowShader;
     rhi::ShaderHandle m_cullShader;
+    rhi::ShaderHandle m_meshletCullShader;
+    rhi::ShaderHandle m_meshletTaskShader;
+    rhi::ShaderHandle m_meshletMeshShader;
     rhi::PipelineHandle m_pbrPipeline;
     rhi::PipelineHandle m_skyPipeline;
     rhi::PipelineHandle m_tonemapPipeline;
     rhi::PipelineHandle m_shadowPipeline;
     rhi::PipelineHandle m_cullPipeline;
+    rhi::PipelineHandle m_meshletCullPipeline;
+    rhi::PipelineHandle m_meshletPipeline;
     rhi::BufferHandle m_materialBuffer;
     u32 m_materialBufferIndex = rhi::kInvalidBindlessIndex;
     u32 m_frameBufferIndex = rhi::kInvalidBindlessIndex;

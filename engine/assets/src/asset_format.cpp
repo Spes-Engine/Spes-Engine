@@ -164,6 +164,83 @@ Result<void> checkHeader(Reader& r, u32 expectedMagic) {
     return {};
 }
 
+bool finiteVec4(const Vec4& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w);
+}
+
+// Validates meshlet records, vertex indices and 8-bit local triangle indices against mesh limits.
+// Offsets must cover both arrays contiguously with no gaps or overlaps, and the meshlets' triangles
+// must account for every index of the mesh (3 local indices per mesh index).
+Result<void> validateMeshlets(std::span<const Meshlet> meshlets, std::span<const u32> meshletVertices,
+                              std::span<const u8> meshletTriangles, usize vertexCount, usize indexCount) {
+    if (meshlets.empty() || meshlets.size() > indexCount || indexCount % 3 != 0) {
+        return makeError(ErrorCode::InvalidData, "invalid meshlet count");
+    }
+    if (meshletTriangles.size() != indexCount || meshletVertices.size() > kMaxIndices) {
+        return makeError(ErrorCode::InvalidData, "invalid meshlet index array sizes");
+    }
+    usize expectedVertexOffset = 0;
+    usize expectedTriangleOffset = 0;
+    for (const Meshlet& m : meshlets) {
+        if (m.vertexCount == 0 || m.vertexCount > kMaxMeshletVertices || m.triangleCount == 0 ||
+            m.triangleCount > kMaxMeshletTriangles) {
+            return makeError(ErrorCode::InvalidData, "meshlet exceeds vertex or triangle limits");
+        }
+        if (m.vertexOffset != expectedVertexOffset || m.triangleOffset != expectedTriangleOffset) {
+            return makeError(ErrorCode::InvalidData, "meshlet offsets are not contiguous");
+        }
+        if (m.vertexOffset >= meshletVertices.size() ||
+            m.vertexCount > meshletVertices.size() - m.vertexOffset) {
+            return makeError(ErrorCode::InvalidData, "meshlet vertex range out of bounds");
+        }
+        const usize triBytes = static_cast<usize>(m.triangleCount) * 3u;
+        if (m.triangleOffset >= meshletTriangles.size() ||
+            triBytes > meshletTriangles.size() - m.triangleOffset) {
+            return makeError(ErrorCode::InvalidData, "meshlet triangle range out of bounds");
+        }
+        if (m.boundingSphere.w < 0.0f || !finiteVec4(m.boundingSphere) || !finiteVec4(m.cone)) {
+            return makeError(ErrorCode::InvalidData, "invalid meshlet bounds or cone");
+        }
+        for (u32 i = 0; i < triBytes; ++i) {
+            if (meshletTriangles[m.triangleOffset + i] >= m.vertexCount) {
+                return makeError(ErrorCode::InvalidData, "meshlet local triangle index out of range");
+            }
+        }
+        expectedVertexOffset += m.vertexCount;
+        expectedTriangleOffset += triBytes;
+    }
+    if (expectedVertexOffset != meshletVertices.size() || expectedTriangleOffset != meshletTriangles.size()) {
+        return makeError(ErrorCode::InvalidData, "meshlet arrays not fully covered by records");
+    }
+    for (const u32 v : meshletVertices) {
+        if (static_cast<usize>(v) >= vertexCount) {
+            return makeError(ErrorCode::InvalidData, "meshlet vertex index out of range");
+        }
+    }
+    return {};
+}
+
+void writeMeshletSection(Writer& w, std::span<const Meshlet> meshlets, std::span<const u32> meshletVertices,
+                         std::span<const u8> meshletTriangles) {
+    w.u32v(static_cast<u32>(meshlets.size()));
+    w.u32v(static_cast<u32>(meshletVertices.size()));
+    w.u32v(static_cast<u32>(meshletTriangles.size()));
+    for (const Meshlet& m : meshlets) {
+        w.u32v(m.vertexOffset);
+        w.u32v(m.triangleOffset);
+        w.u32v(m.vertexCount);
+        w.u32v(m.triangleCount);
+        w.vec4(m.boundingSphere);
+        w.vec4(m.cone);
+    }
+    for (const u32 v : meshletVertices) {
+        w.u32v(v);
+    }
+    for (const u8 t : meshletTriangles) {
+        w.u8v(t);
+    }
+}
+
 }  // namespace
 
 AssetId assetIdFromName(std::string_view name) {
@@ -212,16 +289,53 @@ Result<AssetType> assetTypeFromName(std::string_view name) {
 }
 
 Result<BinaryBlob> encodeMesh(const MeshAsset& mesh) {
-    if (mesh.vertices.empty() || mesh.indices.empty()) {
-        return makeError(ErrorCode::InvalidArgument, "mesh asset must have vertices and indices");
+    if (mesh.vertices.empty() || mesh.indices.empty() || mesh.indices.size() % 3 != 0) {
+        return makeError(ErrorCode::InvalidArgument, "mesh asset must have vertices and triangle indices");
     }
     if (mesh.vertices.size() > kMaxVertices || mesh.indices.size() > kMaxIndices) {
         return makeError(ErrorCode::OutOfRange, "mesh asset is too large");
     }
-    BinaryBlob blob(mesh.vertices.get_allocator().resource());
+    for (const u32 index : mesh.indices) {
+        if (static_cast<usize>(index) >= mesh.vertices.size()) {
+            return makeError(ErrorCode::InvalidData, "mesh index out of range");
+        }
+    }
+
+    // v3 files always carry meshlets: use the asset's own meshlets when present, otherwise generate
+    // them on encode without touching vertex or index data.
+    std::pmr::memory_resource* const resource = mesh.vertices.get_allocator().resource();
+    std::pmr::vector<Meshlet> generatedMeshlets(resource);
+    std::pmr::vector<u32> generatedVertices(resource);
+    std::pmr::vector<u8> generatedTriangles(resource);
+    std::span<const Meshlet> meshlets(mesh.meshlets);
+    std::span<const u32> meshletVertices(mesh.meshletVertices);
+    std::span<const u8> meshletTriangles(mesh.meshletTriangles);
+    if (mesh.meshlets.empty()) {
+        std::pmr::vector<Vec3> positions(mesh.vertices.size(), Vec3{}, resource);
+        std::pmr::vector<Vec3> normals(mesh.vertices.size(), Vec3{}, resource);
+        for (usize i = 0; i < mesh.vertices.size(); ++i) {
+            positions[i] = mesh.vertices[i].position;
+            normals[i] = mesh.vertices[i].normal;
+        }
+        const Result<void> generated = generateMeshletsFromArrays(
+            generatedMeshlets, generatedVertices, generatedTriangles, positions, normals, mesh.indices);
+        if (!generated) {
+            return generated.error();
+        }
+        meshlets = generatedMeshlets;
+        meshletVertices = generatedVertices;
+        meshletTriangles = generatedTriangles;
+    }
+    if (const Result<void> valid = validateMeshlets(meshlets, meshletVertices, meshletTriangles,
+                                                    mesh.vertices.size(), mesh.indices.size());
+        !valid) {
+        return valid.error();
+    }
+
+    BinaryBlob blob(resource);
     Writer w(blob.bytes.get_allocator().resource());
     w.u32v(kMeshMagic);
-    w.u32v(kAssetFormatVersion);
+    w.u32v(kMeshFormatVersion);
     w.u32v(kVertexLayoutCurrent);
     w.u32v(static_cast<u32>(mesh.vertices.size()));
     w.u32v(static_cast<u32>(mesh.indices.size()));
@@ -237,6 +351,7 @@ Result<BinaryBlob> encodeMesh(const MeshAsset& mesh) {
     for (const u32 index : mesh.indices) {
         w.u32v(index);
     }
+    writeMeshletSection(w, meshlets, meshletVertices, meshletTriangles);
     blob.bytes = std::move(w.bytes());
     return blob;
 }
@@ -305,9 +420,17 @@ Result<void> generateTangents(std::pmr::vector<MeshVertex>& vertices, const std:
 
 Result<MeshAsset> decodeMesh(std::span<const u8> bytes, std::pmr::memory_resource& resource) {
     Reader r(bytes);
-    auto header = checkHeader(r, kMeshMagic);
-    if (!header) {
-        return header.error();
+    auto magic = r.u32v();
+    auto versionR = r.u32v();
+    if (!magic || !versionR) {
+        return makeError(ErrorCode::InvalidData, "truncated mesh asset header");
+    }
+    if (magic.value() != kMeshMagic) {
+        return makeError(ErrorCode::InvalidData, "invalid asset magic");
+    }
+    const u32 version = versionR.value();
+    if (version != kLegacyMeshFormatVersion && version != kMeshFormatVersion) {
+        return makeError(ErrorCode::Unsupported, "unsupported mesh format version (expected v2 or v3)");
     }
     auto layoutFlagsR = r.u32v();
     auto vertexCountR = r.u32v();
@@ -322,7 +445,8 @@ Result<MeshAsset> decodeMesh(std::span<const u8> bytes, std::pmr::memory_resourc
     }
     const u32 vertexCount = vertexCountR.value();
     const u32 indexCount = indexCountR.value();
-    if (vertexCount == 0 || indexCount == 0 || vertexCount > kMaxVertices || indexCount > kMaxIndices) {
+    if (vertexCount == 0 || indexCount == 0 || vertexCount > kMaxVertices || indexCount > kMaxIndices ||
+        indexCount % 3 != 0) {
         return makeError(ErrorCode::InvalidData, "invalid mesh asset counts");
     }
     MeshAsset mesh(&resource);
@@ -348,8 +472,67 @@ Result<MeshAsset> decodeMesh(std::span<const u8> bytes, std::pmr::memory_resourc
         }
         mesh.indices[i] = idx.value();
     }
+    if (version == kLegacyMeshFormatVersion) {
+        if (r.remaining() != 0) {
+            return makeError(ErrorCode::InvalidData, "mesh asset has trailing data");
+        }
+        return mesh;
+    }
+
+    // v3 meshlet section: counts, 48-byte records, u32 meshlet vertices, u8 local triangle indices.
+    auto meshletCountR = r.u32v();
+    auto mlVertCountR = r.u32v();
+    auto mlTriCountR = r.u32v();
+    if (!meshletCountR || !mlVertCountR || !mlTriCountR) {
+        return makeError(ErrorCode::InvalidData, "truncated meshlet header");
+    }
+    const u32 meshletCount = meshletCountR.value();
+    const u32 mlVertCount = mlVertCountR.value();
+    const u32 mlTriCount = mlTriCountR.value();
+    constexpr usize kMeshletRecordBytes = 48;
+    if (meshletCount == 0 || meshletCount > indexCount || mlVertCount == 0 || mlVertCount > kMaxIndices ||
+        mlTriCount != indexCount || static_cast<usize>(meshletCount) * kMeshletRecordBytes > r.remaining() ||
+        static_cast<usize>(mlVertCount) * sizeof(u32) + static_cast<usize>(mlTriCount) >
+            r.remaining() - static_cast<usize>(meshletCount) * kMeshletRecordBytes) {
+        return makeError(ErrorCode::InvalidData, "invalid meshlet section counts");
+    }
+    mesh.meshlets.resize(meshletCount);
+    for (u32 i = 0; i < meshletCount; ++i) {
+        auto vertexOffset = r.u32v();
+        auto triangleOffset = r.u32v();
+        auto vertexCountM = r.u32v();
+        auto triangleCountM = r.u32v();
+        auto sphere = r.vec4();
+        auto cone = r.vec4();
+        if (!vertexOffset || !triangleOffset || !vertexCountM || !triangleCountM || !sphere || !cone) {
+            return makeError(ErrorCode::InvalidData, "truncated meshlet records");
+        }
+        mesh.meshlets[i] = Meshlet{vertexOffset.value(),   triangleOffset.value(), vertexCountM.value(),
+                                   triangleCountM.value(), sphere.value(),         cone.value()};
+    }
+    mesh.meshletVertices.resize(mlVertCount);
+    for (u32 i = 0; i < mlVertCount; ++i) {
+        auto v = r.u32v();
+        if (!v) {
+            return makeError(ErrorCode::InvalidData, "truncated meshlet vertex indices");
+        }
+        mesh.meshletVertices[i] = v.value();
+    }
+    mesh.meshletTriangles.resize(mlTriCount);
+    for (u32 i = 0; i < mlTriCount; ++i) {
+        auto t = r.u8v();
+        if (!t) {
+            return makeError(ErrorCode::InvalidData, "truncated meshlet triangle indices");
+        }
+        mesh.meshletTriangles[i] = t.value();
+    }
     if (r.remaining() != 0) {
         return makeError(ErrorCode::InvalidData, "mesh asset has trailing data");
+    }
+    if (const Result<void> valid = validateMeshlets(mesh.meshlets, mesh.meshletVertices,
+                                                    mesh.meshletTriangles, vertexCount, indexCount);
+        !valid) {
+        return valid.error();
     }
     return mesh;
 }

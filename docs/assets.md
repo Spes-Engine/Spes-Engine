@@ -12,7 +12,9 @@ floats, and return `Result` errors instead of asserting or reading out of bounds
 
 All four formats are **little-endian**, **versioned**, pointer-free, and **deterministic** (the same
 input writes identical bytes). Each starts with a 4-byte ASCII magic read as a little-endian `u32`
-followed by `u32 version = kAssetFormatVersion (2)`. Floats are IEEE-754 `f32`; `Vec2`/`Vec3`/`Vec4`
+followed by `u32 version`. Texture, material and model use `kAssetFormatVersion` (2); the mesh format
+has its own version constant `kMeshFormatVersion` (3, with `kLegacyMeshFormatVersion = 2`) because
+v0.13.0 appended a meshlet section to meshes only. Floats are IEEE-754 `f32`; `Vec2`/`Vec3`/`Vec4`
 are consecutive `f32` fields; `AssetId` is `u64`; `ContentId` is 32 bytes (lowercase hex in the
 manifest). `0` in an `AssetId` texture field means "no texture".
 
@@ -28,7 +30,7 @@ manifest). `0` in an `AssetId` texture field means "no texture".
 | Offset | Field | Type | Meaning |
 |---|---|---|---|
 | 0 | magic | u32 | `SPEM` |
-| 4 | version | u32 | 2 |
+| 4 | version | u32 | `3` (`kMeshFormatVersion`) written; readers accept `3` and legacy `2` (`kLegacyMeshFormatVersion`) |
 | 8 | vertexLayout | u32 | `kVertexLayoutPosition \| kVertexLayoutNormal \| kVertexLayoutUv0 \| kVertexLayoutTangent` = `0xF`; any other value is rejected |
 | 12 | vertexCount | u32 | 1 .. 5,000,000 |
 | 16 | indexCount | u32 | 1 .. 15,000,000 (multiple of 3, indices are `u32`) |
@@ -37,7 +39,67 @@ manifest). `0` in an `AssetId` texture field means "no texture".
 | 44 | vertices | `vertexCount` × 48 bytes | interleaved `{position Vec3, normal Vec3, uv Vec2, tangent Vec4}` (same layout as `render::Vertex`; `tangent.w` is +1 or -1) |
 | 44 + 48·vertexCount | indices | `indexCount` × u32 | each `< vertexCount` |
 
+Let `O = 44 + 48·vertexCount + 4·indexCount`. A **version 2** mesh file ends at `O` (no trailing
+bytes, empty `MeshAsset::meshlets` / `meshletVertices` / `meshletTriangles` after decode). A
+**version 3** mesh file appends the meshlet section at `O`, and no bytes after it:
+
+| Offset | Field | Type | Meaning |
+|---|---|---|---|
+| `O + 0` | meshletCount | u32 | 1 .. indexCount (non-empty mesh with triangles always has ≥ 1 meshlet) |
+| `O + 4` | meshletVertexCount | u32 | total length of `meshletVertices` (≤ 15,000,000) |
+| `O + 8` | meshletTriangleByteCount | u32 | total length of `meshletTriangles` in bytes; must equal `indexCount` (3 bytes per triangle) |
+| `O + 12` | meshlets | `meshletCount` × 48 bytes | `Meshlet` records, serialized field-by-field (no struct padding) |
+| `O + 12 + 48·meshletCount` | meshletVertices | `meshletVertexCount` × u32 | mesh-level vertex indices, each `< vertexCount` |
+| `O + 12 + 48·meshletCount + 4·meshletVertexCount` | meshletTriangles | `meshletTriangleByteCount` × u8 | 3 local vertex slots per triangle (no alignment padding) |
+
 No trailing bytes are allowed. A mesh asset represents **one triangle primitive**.
+
+#### `Meshlet` record (48 bytes, std430 layout)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `vertexOffset` | u32 | offset of this meshlet's first entry in `meshletVertices` |
+| `triangleOffset` | u32 | **byte** offset of this meshlet's first triangle in `meshletTriangles` (always a multiple of 3) |
+| `vertexCount` | u32 | 1 .. 64 (`kMaxMeshletVertices`) |
+| `triangleCount` | u32 | 1 .. 124 (`kMaxMeshletTriangles`) |
+| `boundingSphere` | Vec4 | mesh-local sphere center `xyz`, radius `w` (`>= 0`) |
+| `cone` | Vec4 | mesh-local unit normal-cone axis `xyz`, `w = sin(maxAngle)` clamped to at most `0.999999`, or `w = 2.0` when cone culling is disabled (wide/degenerate cones with `minCos < 0`) |
+
+Meshlets are stored in **tightly packed, contiguous** order: `meshlets[0].vertexOffset == 0`,
+`meshlets[i].vertexOffset` equals the sum of all earlier `vertexCount`s, and likewise
+`triangleOffset` accumulates `3 * triangleCount` bytes. Triangle `t` of meshlet `m` has its three
+vertex slots at `meshletTriangles[m.triangleOffset + 3*t + {0,1,2}]`; each slot `s` must satisfy
+`s < m.vertexCount`, and `meshletVertices[m.vertexOffset + s]` is the vertex index in `MeshAsset::vertices`.
+Across all meshlets this covers every source triangle **exactly once** without duplicating source
+vertices or changing `MeshAsset::vertices` / `MeshAsset::indices` (both keep their original order, so
+plain indexed draws are unaffected).
+
+Both `encodeMesh` and `decodeMesh` run `validateMeshlets` and reject (`ErrorCode::InvalidData`) out-of-range
+meshlet counts/sizes, per-meshlet `vertexCount`/`triangleCount` limits violations, non-contiguous
+offsets, mesh-level vertex indices `>= vertexCount`, local u8 slots `>= vertexCount`, non-finite
+`boundingSphere`/`cone` floats, negative `boundingSphere.w`, and truncated or trailing data. If `mesh.meshlets` is empty, `encodeMesh` runs `generateMeshlets` into temporary arrays
+first (leaving the input `MeshAsset` unmodified).
+
+#### Meshlet generator (`engine/assets/src/meshlet_generator.cpp`)
+
+v0.13.0 uses a **self-written deterministic greedy generator** — no third-party meshlet library is
+added, so `third_party/README.md` is unchanged. It builds a CSR triangle-adjacency graph (triangles
+sharing a vertex are neighbors), seeds clusters with the lowest unvisited triangle index, and grows
+each cluster greedily while `vertexCount <= 64` and `triangleCount <= 124` remain satisfied. The next
+candidate triangle is chosen by highest score `4·sharedVertices + dot(faceNormal, avgNormal)`
+(face normal from CCW cross product), breaking ties by the smallest triangle index — fully
+deterministic for the same input. Bounding spheres are centered at the cluster's average vertex
+position (radius = max distance to a meshlet vertex), and the normal cone is fitted from the
+normalized geometric face normals (`cone.w = sin(maxAngle)` where `minCos = cos(maxAngle)` is the
+minimum `dot(normal, axis)`).
+
+`generateMeshlets(MeshAsset&)` fills `mesh.meshlets`, `mesh.meshletVertices` and
+`mesh.meshletTriangles` at import time; `generateMeshletsFromArrays(...)` is the lower-level entry
+point used by `render::GpuInstances` when handed a `MeshData` without precomputed meshlets. At GPU
+upload, `render::GpuInstances` concatenates per-mesh `meshlets`/`meshletVertices` and packs three u8
+local indices into one u32 word per triangle (for the task/mesh path) and builds a flattened
+per-meshlet u32 index buffer (mesh-local vertex indices expanded per triangle — a derived cache for
+the compute fallback's ordinary `drawIndexedIndirect` draws, not a second source of truth).
 
 ### Texture (`SPEX`)
 
@@ -97,15 +159,30 @@ Each instance record is `{mesh u64, material u64, world[16] f32}` where `world` 
 
 ### Compatibility policy
 
-`kAssetFormatVersion` bumps on **any** layout change (new field, different order, different width). The
-readers accept exactly the current version: older and newer versions both return `ErrorCode::Unsupported`,
-and unknown vertex-layout flags are rejected. Older versions are never reinterpreted; a converter must be
-added if backward compatibility is ever needed.
+`kAssetFormatVersion` (2) governs textures, materials and models, which bump on **any** layout change
+(new field, different order, different width); those readers accept exactly `kAssetFormatVersion` and
+return `ErrorCode::Unsupported` for every other version, and never reinterpret older versions.
 
-v0.9.0 bumps all four formats to version 2 (the mesh gains tangents, the material gains occlusion, normal
-scale and the alpha cutoff). The glTF importer's `kImporterVersion` is bumped to 2 as well, so cached
-imports from version 1 fail the cache check and re-import automatically. Writers are deterministic, so a
-change of version, layout, or importer logic is always visible in the content hashes.
+Meshes have an explicit two-version policy because v0.13.0 only **appended** the meshlet section to
+v2 (`kMeshFormatVersion = 3`, `kLegacyMeshFormatVersion = 2`, leaving `kAssetFormatVersion = 2`
+unchanged):
+
+- `encodeMesh` always writes **version 3** (generating meshlets into temporary arrays if the
+  `MeshAsset` has none).
+- `decodeMesh` accepts **version 3** (validating and returning the meshlet section) and **version 2**
+  (returning the exact v2 vertices/indices with empty `meshlets`/`meshletVertices`/`meshletTriangles`
+  and requiring the file to end immediately after `indices`). Any other version returns
+  `ErrorCode::Unsupported` with a message. Callers wanting meshlets for a v2-loaded `MeshAsset` call
+  `generateMeshlets` or re-`encodeMesh` it; `render::GpuInstances` also auto-generates meshlets in
+  memory for meshes whose asset has none (e.g. procedural primitives).
+- A **v2-only reader must not accept v3 data**: pre-0.13.0 `decodeMesh` checks `version == 2` and
+  rejects `version == 3` with `ErrorCode::Unsupported` before reading any payload bytes.
+
+v0.9.0 bumped all four formats to version 2 (the mesh gained tangents, the material gained occlusion, normal
+scale and the alpha cutoff) with `kImporterVersion = 2`. v0.13.0 bumps `kImporterVersion` from 2 to **3**
+so cached imports from version 2 fail the cache check and re-import automatically, storing mesh v3 with
+import-time meshlets in the content-addressed cache. Writers are deterministic, so a change of version,
+layout, generator or importer logic is always visible in the content hashes.
 
 ## Database layout
 
@@ -162,9 +239,11 @@ material was deleted from the glTF), so no dangling assets remain.
    with a warning so normal/roughness data is never gamma-decoded. The mip chain is generated with a
    CPU box filter.
 5. Each primitive becomes a mesh asset (missing normals are generated **flat per triangle** by
-   duplicating face corners; missing UVs are zero). Each material becomes a material asset; each
-   distinct image becomes one texture asset; a model asset holds one instance per visited mesh node
-   with its flattened world transform and world bounds. Node traversal is cycle-guarded.
+   duplicating face corners; missing UVs are zero) and runs `generateMeshlets` so meshlets are part
+   of the imported mesh v3 asset and its content hash (import-time generation, not load-time).
+   Each material becomes a material asset; each distinct image becomes one texture asset; a model
+   asset holds one instance per visited mesh node with its flattened world transform and world
+   bounds. Node traversal is cycle-guarded.
 6. Records are upserted with dependency edges (model → meshes/materials, material → textures), stale
    records from the same source are pruned, and the manifest is saved atomically.
 

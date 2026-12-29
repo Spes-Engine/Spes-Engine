@@ -35,6 +35,23 @@ struct alignas(16) GpuMeshInfo {
 };
 static_assert(sizeof(GpuMeshInfo) == 16, "unexpected GpuMeshInfo size");
 
+// One meshlet candidate = one (instance, meshlet) pair tested per frame (std430, 64 bytes).
+// worldSphere is world-space (xyz center, w radius); worldCone.xyz is the unit world cone axis and
+// worldCone.w is sin(maxAngle) (< 1) or 2.0f to disable cone culling (non-uniform scale / mirror).
+struct alignas(16) GpuMeshletCandidate {
+    Vec4 worldSphere{};
+    Vec4 worldCone{0.0f, 1.0f, 0.0f, 2.0f};
+    u32 instanceIndex = 0;   // index into GpuInstance array (also written to firstInstance)
+    u32 meshletIndex = 0;    // global index into the GPU meshlet table
+    u32 triangleCount = 0;   // meshlet triangle count (indirect indexCount = 3 * triangleCount)
+    u32 flatFirstIndex = 0;  // u32 index of this meshlet's first index in meshletFlatIndexBuffer
+    i32 vertexOffset = 0;    // merged vertex buffer base offset of this instance's mesh
+    u32 pad0 = 0;
+    u32 pad1 = 0;
+    u32 pad2 = 0;
+};
+static_assert(sizeof(GpuMeshletCandidate) == 64, "unexpected GpuMeshletCandidate size");
+
 // Builds a world-space GpuInstance from a local bounding sphere and a model matrix. The radius is
 // scaled by the longest model basis vector so non-uniform scale remains conservative.
 GpuInstance makeGpuInstance(const Mat4& model, u32 meshIndex, u32 materialIndex, u32 flags, Vec3 localCenter,
@@ -85,6 +102,32 @@ public:
     u32 commandBufferIndex() const { return m_commandBufferIndex; }
     u32 countBufferIndex() const { return m_countBufferIndex; }
 
+    // Meshlet buffers. Mesh tables are built by setMeshes(); candidates, visible-index and command
+    // buffers are sized by upload() (upload() builds instance-major meshlet candidates from each
+    // instance's world transform and each mesh's meshlets).
+    rhi::BufferHandle meshletTableBuffer() const { return m_meshletTableBuffer; }
+    rhi::BufferHandle meshletVertexIndexBuffer() const { return m_meshletVertIndexBuffer; }
+    rhi::BufferHandle meshletPackedTriangleBuffer() const { return m_meshletPackedTriBuffer; }
+    rhi::BufferHandle meshletSourceVertexBuffer() const { return m_meshletSourceVertexBuffer; }
+    rhi::BufferHandle meshletFlatIndexBuffer() const { return m_meshletFlatIndexBuffer; }
+    rhi::BufferHandle meshletCandidateBuffer() const;
+    rhi::BufferHandle meshletVisibleBuffer() const { return m_meshletVisibleBuffer; }
+    rhi::BufferHandle meshletCommandBuffer() const { return m_meshletCommandBuffer; }
+    rhi::BufferHandle meshletCountBuffer() const { return m_meshletCountBuffer; }
+
+    u32 meshletTableBufferIndex() const { return m_meshletTableBufferIndex; }
+    u32 meshletVertexIndexBufferIndex() const { return m_meshletVertIndexBufferIndex; }
+    u32 meshletPackedTriangleBufferIndex() const { return m_meshletPackedTriBufferIndex; }
+    u32 meshletSourceVertexBufferIndex() const { return m_meshletSourceVertexBufferIndex; }
+    u32 meshletCandidateBufferIndex() const;
+    u32 meshletVisibleBufferIndex() const { return m_meshletVisibleBufferIndex; }
+    u32 meshletCommandBufferIndex() const { return m_meshletCommandBufferIndex; }
+    u32 meshletCountBufferIndex() const { return m_meshletCountBufferIndex; }
+
+    u32 meshletCandidateCount() const { return static_cast<u32>(m_cpuCandidates.size()); }
+    std::span<const GpuMeshletCandidate> meshletCandidates() const { return m_cpuCandidates; }
+    u32 totalMeshletCount() const { return static_cast<u32>(m_gpuMeshlets.size()); }
+
 private:
     struct UploadSlot {
         rhi::BufferHandle buffer;
@@ -93,6 +136,12 @@ private:
     };
 
     void destroyBuffers();
+    void destroyMeshletStaticBuffers();
+
+    struct MeshMeshletRange {
+        u32 firstMeshlet = 0;
+        u32 meshletCount = 0;
+    };
 
     rhi::Device& m_device;
     std::pmr::memory_resource& m_resource;
@@ -108,6 +157,30 @@ private:
     u32 m_commandBufferIndex = rhi::kInvalidBindlessIndex;
     u32 m_countBufferIndex = rhi::kInvalidBindlessIndex;
     u32 m_commandCapacity = 0;
+
+    std::pmr::vector<assets::Meshlet> m_gpuMeshlets;
+    std::pmr::vector<MeshMeshletRange> m_meshMeshletRanges;
+    std::pmr::vector<u32> m_meshletVertIndices;
+    std::pmr::vector<u32> m_meshletPackedTris;
+    std::pmr::vector<GpuMeshletCandidate> m_cpuCandidates;
+    std::pmr::vector<u32> m_meshletFlatFirstIndices;
+    rhi::BufferHandle m_meshletTableBuffer;
+    rhi::BufferHandle m_meshletVertIndexBuffer;
+    rhi::BufferHandle m_meshletPackedTriBuffer;
+    rhi::BufferHandle m_meshletSourceVertexBuffer;
+    rhi::BufferHandle m_meshletFlatIndexBuffer;
+    rhi::BufferHandle m_meshletVisibleBuffer;
+    rhi::BufferHandle m_meshletCommandBuffer;
+    rhi::BufferHandle m_meshletCountBuffer;
+    u32 m_meshletTableBufferIndex = rhi::kInvalidBindlessIndex;
+    u32 m_meshletVertIndexBufferIndex = rhi::kInvalidBindlessIndex;
+    u32 m_meshletPackedTriBufferIndex = rhi::kInvalidBindlessIndex;
+    u32 m_meshletSourceVertexBufferIndex = rhi::kInvalidBindlessIndex;
+    u32 m_meshletVisibleBufferIndex = rhi::kInvalidBindlessIndex;
+    u32 m_meshletCommandBufferIndex = rhi::kInvalidBindlessIndex;
+    u32 m_meshletCountBufferIndex = rhi::kInvalidBindlessIndex;
+    u32 m_meshletCommandCapacity = 0;
+    std::pmr::vector<UploadSlot> m_meshletCandidateSlots;
 };
 
 }  // namespace spes::render

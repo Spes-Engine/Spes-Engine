@@ -74,6 +74,38 @@ struct PbrPushConstants {
 };
 static_assert(sizeof(PbrPushConstants) == 96, "unexpected PbrPushConstants size");
 
+// Meshlet scene draw selection: Auto uses mesh shaders when VK_EXT_mesh_shader (taskShader and
+// meshShader) is available and compute cull + indirect draws otherwise; ForceMesh errors at
+// creation or switch time on devices without mesh shader support; ForceFallback forces compute
+// cull + indirect draws even on mesh-capable devices.
+enum class MeshletPath : u8 { Auto = 0, ForceMesh = 1, ForceFallback = 2 };
+
+inline constexpr u32 kMeshletTaskThreads = 32;
+
+// Push constants shared by the task, mesh and fragment stages of the meshlet mesh pipeline
+// (128 bytes, the Vulkan minimum maxPushConstantsSize). Byte offsets 64..92 match PbrPushConstants
+// and pbr.slang's PushConstants (frameBufferIndex at 64, materialBufferIndex at 68), while bytes
+// 0..63 (pbr.slang's modelCols, never read by fsMain) carry the meshlet buffer bindless indices.
+// g_frames is at binding 3 in both mesh shader and fsMain, and g_instances at binding 6.
+struct MeshletPushConstants {
+    u32 candidateCount = 0;
+    u32 candidateBufferIndex = rhi::kInvalidBindlessIndex;            // task binding 3
+    u32 visibleBufferIndex = rhi::kInvalidBindlessIndex;              // task binding 4
+    u32 countBufferIndex = rhi::kInvalidBindlessIndex;                // task binding 6
+    u32 meshletBufferIndex = rhi::kInvalidBindlessIndex;              // mesh binding 7
+    u32 meshletVertIndexBufferIndex = rhi::kInvalidBindlessIndex;     // mesh binding 8
+    u32 meshletTriWordBufferIndex = rhi::kInvalidBindlessIndex;       // mesh binding 9
+    u32 meshletSourceVertexBufferIndex = rhi::kInvalidBindlessIndex;  // mesh binding 4
+    u32 padHead[8] = {};
+    u32 frameBufferIndex = rhi::kInvalidBindlessIndex;     // offset 64; mesh/fragment g_frames binding 3
+    u32 materialBufferIndex = rhi::kInvalidBindlessIndex;  // offset 68 (fragment)
+    u32 materialIndex = 0;
+    u32 flags = 4u;
+    u32 instanceBufferIndex = rhi::kInvalidBindlessIndex;  // offset 80; mesh g_instances binding 6
+    u32 pad[11] = {};
+};
+static_assert(sizeof(MeshletPushConstants) == 128, "unexpected MeshletPushConstants size");
+
 // Push constants for the fullscreen-triangle skybox pass (set 0, binding 2 + 1 + 3).
 struct SkyboxPushConstants {
     u32 frameBufferIndex;

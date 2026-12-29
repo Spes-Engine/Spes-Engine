@@ -1,7 +1,8 @@
 if(SPES_SLANGC_EXECUTABLE)
     set(SPES_RENDER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     spes_compile_slang(spes_render_shaders
-        SOURCES shaders/bloom.slang shaders/cull.slang shaders/fxaa.slang shaders/ibl.slang
+        SOURCES shaders/bloom.slang shaders/cull.slang shaders/cull_meshlets.slang shaders/fxaa.slang
+                shaders/ibl.slang shaders/meshlet_mesh.slang shaders/meshlet_task.slang
                 shaders/pbr.slang shaders/shadows.slang shaders/skybox.slang shaders/tonemap.slang
         OUTPUT_DIR "${SPES_RENDER_SHADER_DIR}")
 endif()

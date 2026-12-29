@@ -83,6 +83,9 @@ Result<LoadedModel> loadModelFromDatabase(rhi::Device& device, const assets::Ass
                 data.vertices.push_back(Vertex{v.position, v.normal, v.uv, v.tangent});
             }
             data.indices = meshAssetR.value().indices;
+            data.meshlets = meshAssetR.value().meshlets;
+            data.meshletVertices = meshAssetR.value().meshletVertices;
+            data.meshletTriangles = meshAssetR.value().meshletTriangles;
             auto uploaded = uploadMesh(device, data, "model");
             if (!uploaded) {
                 cleanup();

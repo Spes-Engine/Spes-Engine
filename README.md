@@ -172,7 +172,7 @@ cmake/
 
 ### Milestone 2: More platforms and GPU-driven rendering
 
-**Goal:** the renderer stops submitting work one draw at a time. The GPU culls and draws geometry itself, and the engine runs on Android and macOS. Each release below is a single handoff brief (see `HANDOFF-v0.12.0.md` and later).
+**Goal:** the renderer stops submitting work one draw at a time. The GPU culls and draws geometry itself, and the engine runs on Android and macOS. Each release below is a single handoff brief (see `HANDOFF-v0.13.0.md`).
 
 **Testing reality:** Windows and Linux are tested through CI (lavapipe). Android and macOS builds are tested in CI, but real hardware is not tested unless noted. Each release says what was not verified.
 
@@ -184,11 +184,15 @@ cmake/
 - [x] Tests on lavapipe; zero validation errors
 
 #### 0.13.0: Meshlets, mesh shaders, and a compute fallback
-- [ ] Meshlet generation in the asset pipeline (mesh format bump, importer version bump)
-- [ ] Meshlet culling (cone and bounding sphere) in compute
-- [ ] Mesh shader path (`VK_EXT_mesh_shader`), selected at runtime when the device supports it
-- [ ] Compute-driven fallback for devices without mesh shaders (the same visibility result)
-- [ ] Tests: both paths render the same image; the mesh shader path is tested only where the device supports it
+- [x] Meshlet generation in the asset pipeline (mesh format bump, importer version bump)
+- [x] Meshlet culling (cone and bounding sphere) in compute
+- [x] Mesh shader path (`VK_EXT_mesh_shader`), selected at runtime when the device supports it
+- [x] Compute-driven fallback for devices without mesh shaders (the same visibility result)
+- [x] Tests: both paths render the same image; the mesh shader path is tested only where the device supports it
+
+**Release 0.13.0 notes:** Meshlets (≤64 vertices, ≤124 triangles, bounding sphere + normal cone) are generated at import time by a deterministic self-written greedy generator (no new dependency) and stored in mesh format v3 (`kMeshFormatVersion = 3`, v2 still readable; importer version bumped to 3). `cull_meshlets.slang` does sphere + cone culling on the GPU for both draw paths (CPU reference `FrustumCulling::cullMeshletsReference`), so both draw the same visible set: the compute fallback issues `drawIndexedIndirectCount` over a flattened per-meshlet index cache, and the mesh shader path (`VK_EXT_mesh_shader` with `taskShader` + `meshShader`) runs `meshlet_task.slang` → `meshlet_mesh.slang` with `pbr.slang`'s `fsMain`. `PbrRendererOptions::meshletPath` selects `Auto` (mesh if supported, else fallback), `ForceFallback` or `ForceMesh` (`Unsupported` on devices without mesh shaders). Shadow cascades keep the non-meshlet CPU draw path. `samples/pbr` adds `--meshlets=auto|mesh|fallback` and `M` to cycle paths; both smoke tests use `--meshlets=auto`.
+
+**CI path coverage:** GitHub Actions runs on `ubuntu-24.04` with lavapipe (`mesa-vulkan-drivers`) and `SPES_REQUIRE_GPU=1` (never `SPES_REQUIRE_MESH`). CI therefore **always exercises the compute fallback path** (fallback rendering, GPU-vs-CPU cull count equivalence, `Auto` resolving to fallback, `--meshlets=auto` smoke tests, zero validation errors). The mesh shader path runs in CI only when the runner's lavapipe exposes `VK_EXT_mesh_shader` with `taskShader` and `meshShader`; otherwise mesh-path checks skip with a logged reason (`SPES_REQUIRE_MESH=1` turns that skip into a failure locally). On the development machine both paths were exercised with zero validation errors on an NVIDIA GeForce RTX 4060 and on a mesh-shader-capable lavapipe build.
 
 #### 0.14.0: Android
 - [ ] Android surface creation (`ANativeWindow`) in the Vulkan backend

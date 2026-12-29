@@ -1,5 +1,7 @@
 #include <doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <memory_resource>
 #include <string>
@@ -237,4 +239,174 @@ TEST_CASE("manifest round trip and dependency graph") {
         auto order = db.topologicalOrder(30);
         CHECK_FALSE(order);
     }
+}
+
+namespace {
+
+void writeU32Le(std::vector<u8>& bytes, usize offset, u32 value) {
+    bytes[offset] = static_cast<u8>(value & 0xffu);
+    bytes[offset + 1] = static_cast<u8>((value >> 8u) & 0xffu);
+    bytes[offset + 2] = static_cast<u8>((value >> 16u) & 0xffu);
+    bytes[offset + 3] = static_cast<u8>((value >> 24u) & 0xffu);
+}
+
+u32 readU32Le(const std::vector<u8>& bytes, usize offset) {
+    return static_cast<u32>(bytes[offset]) | (static_cast<u32>(bytes[offset + 1]) << 8u) |
+           (static_cast<u32>(bytes[offset + 2]) << 16u) | (static_cast<u32>(bytes[offset + 3]) << 24u);
+}
+
+}  // namespace
+
+TEST_CASE("mesh v3 meshlets are bounded, deterministic, v2 compatible and validated") {
+    std::pmr::unsynchronized_pool_resource pool;
+    MeshAsset mesh(&pool);
+    constexpr u32 kGrid = 11;  // 11x11 vertices, 200 triangles -> at least two meshlets
+    for (u32 z = 0; z < kGrid; ++z) {
+        for (u32 x = 0; x < kGrid; ++x) {
+            mesh.vertices.push_back({Vec3(static_cast<f32>(x) * 0.25f, 0.0f, static_cast<f32>(z) * 0.25f),
+                                     Vec3(0.0f, 1.0f, 0.0f), Vec2(0.0f, 0.0f), Vec4(1, 0, 0, 1)});
+        }
+    }
+    for (u32 z = 0; z + 1 < kGrid; ++z) {
+        for (u32 x = 0; x + 1 < kGrid; ++x) {
+            const u32 a = z * kGrid + x;
+            const u32 b = a + 1u;
+            const u32 c = a + kGrid;
+            const u32 d = c + 1u;
+            mesh.indices.insert(mesh.indices.end(), {a, b, d, a, d, c});
+        }
+    }
+    mesh.bounds.min = Vec3(0.0f, 0.0f, 0.0f);
+    mesh.bounds.max = Vec3(2.5f, 0.0f, 2.5f);
+    const std::pmr::vector<u32> originalIndices = mesh.indices;
+
+    // encodeMesh auto-generates meshlets without mutating vertices/indices and is deterministic.
+    const auto blobA = encodeMesh(mesh);
+    const auto blobB = encodeMesh(mesh);
+    REQUIRE(blobA);
+    REQUIRE(blobB);
+    CHECK(blobA.value().bytes == blobB.value().bytes);
+    CHECK(mesh.indices == originalIndices);
+    CHECK(mesh.meshlets.empty());  // input MeshAsset was not mutated by encodeMesh
+
+    MeshAsset built(&pool);
+    built.vertices = mesh.vertices;
+    built.indices = mesh.indices;
+    built.bounds = mesh.bounds;
+    REQUIRE(generateMeshlets(built));
+    REQUIRE(built.meshlets.size() >= 2u);
+    const auto builtBlob = encodeMesh(built);
+    REQUIRE(builtBlob);
+    CHECK(builtBlob.value().bytes == blobA.value().bytes);
+
+    std::vector<std::array<u32, 3>> meshletTris;
+    usize sumVerts = 0;
+    usize sumTriBytes = 0;
+    for (const Meshlet& ml : built.meshlets) {
+        CHECK(ml.vertexCount >= 1u);
+        CHECK(ml.vertexCount <= kMaxMeshletVertices);
+        CHECK(ml.triangleCount >= 1u);
+        CHECK(ml.triangleCount <= kMaxMeshletTriangles);
+        CHECK(ml.vertexOffset == sumVerts);
+        CHECK(ml.triangleOffset == sumTriBytes);
+        CHECK(ml.boundingSphere.w >= 0.0f);
+        sumVerts += ml.vertexCount;
+        sumTriBytes += static_cast<usize>(ml.triangleCount) * 3u;
+        for (u32 t = 0; t < ml.triangleCount; ++t) {
+            const usize base = static_cast<usize>(ml.triangleOffset) + static_cast<usize>(t) * 3u;
+            std::array<u32, 3> tri{};
+            for (u32 k = 0; k < 3u; ++k) {
+                const u32 local = built.meshletTriangles[base + k];
+                CHECK(local < ml.vertexCount);
+                tri[k] = built.meshletVertices[static_cast<usize>(ml.vertexOffset) + local];
+            }
+            std::sort(tri.begin(), tri.end());
+            meshletTris.push_back(tri);
+        }
+    }
+    CHECK(sumVerts == built.meshletVertices.size());
+    CHECK(sumTriBytes == built.meshletTriangles.size());
+    CHECK(sumTriBytes == built.indices.size());
+    std::vector<std::array<u32, 3>> sourceTris;
+    for (usize i = 0; i < built.indices.size(); i += 3) {
+        std::array<u32, 3> tri{built.indices[i], built.indices[i + 1u], built.indices[i + 2u]};
+        std::sort(tri.begin(), tri.end());
+        sourceTris.push_back(tri);
+    }
+    std::sort(meshletTris.begin(), meshletTris.end());
+    CHECK(meshletTris == sourceTris);  // exact triangle partition of the source mesh
+
+    // v3 round trip preserves meshlets, vertices and indices exactly.
+    const auto decoded = decodeMesh(blobA.value().bytes, pool);
+    REQUIRE(decoded);
+    CHECK(decoded.value().indices == built.indices);
+    CHECK(decoded.value().meshletVertices == built.meshletVertices);
+    CHECK(decoded.value().meshletTriangles == built.meshletTriangles);
+    REQUIRE(decoded.value().meshlets.size() == built.meshlets.size());
+    CHECK(decoded.value().meshlets[0].cone.w == doctest::Approx(built.meshlets[0].cone.w));
+
+    const std::vector<u8> v3(blobA.value().bytes.begin(), blobA.value().bytes.end());
+    const usize headerAndMeshBytes = 44u + 48u * built.vertices.size() + 4u * built.indices.size();
+    const usize mlRecordsOffset = headerAndMeshBytes + 12u;
+    const u32 mlVertCount = readU32Le(v3, headerAndMeshBytes + 4u);
+    const usize mlVertArrayOffset = mlRecordsOffset + 48u * built.meshlets.size();
+    const usize mlTriArrayOffset = mlVertArrayOffset + 4u * static_cast<usize>(mlVertCount);
+
+    // Legacy v2 blob = exact v2 header/vertex/index prefix + version 2 -> accepted, empty meshlets.
+    std::vector<u8> v2(v3.begin(), v3.begin() + static_cast<std::ptrdiff_t>(headerAndMeshBytes));
+    writeU32Le(v2, 4, kLegacyMeshFormatVersion);
+    const auto v2Decoded = decodeMesh(v2, pool);
+    REQUIRE(v2Decoded);
+    CHECK(v2Decoded.value().meshlets.empty());
+    CHECK(v2Decoded.value().indices == built.indices);
+    const auto upgraded = encodeMesh(v2Decoded.value());
+    REQUIRE(upgraded);  // re-encoding v2 data writes v3 with generated meshlets
+
+    // Unsupported version -> ErrorCode::Unsupported with a non-empty message.
+    std::vector<u8> wrongVersion = v3;
+    writeU32Le(wrongVersion, 4, 4);
+    const auto unsupported = decodeMesh(wrongVersion, pool);
+    CHECK_FALSE(unsupported);
+    CHECK(unsupported.error().code == ErrorCode::Unsupported);
+    REQUIRE(unsupported.error().message != nullptr);
+    CHECK(unsupported.error().message[0] != '\0');
+
+    // Trailing byte -> rejected.
+    std::vector<u8> trailing = v3;
+    trailing.push_back(0u);
+    CHECK_FALSE(decodeMesh(trailing, pool));
+
+    // Mesh vertex index out of range inside meshletVertices -> rejected.
+    std::vector<u8> badMeshVertex = v3;
+    writeU32Le(badMeshVertex, mlVertArrayOffset, static_cast<u32>(built.vertices.size() + 5u));
+    CHECK_FALSE(decodeMesh(badMeshVertex, pool));
+
+    // Local triangle slot >= first meshlet's vertexCount -> rejected.
+    std::vector<u8> badLocalTri = v3;
+    badLocalTri[mlTriArrayOffset] = 200u;
+    CHECK_FALSE(decodeMesh(badLocalTri, pool));
+
+    // First meshlet vertexCount = 65 -> rejected.
+    std::vector<u8> badVertexCount = v3;
+    writeU32Le(badVertexCount, mlRecordsOffset + 8u, 65u);
+    CHECK_FALSE(decodeMesh(badVertexCount, pool));
+
+    // Non-contiguous triangleOffset on second meshlet -> rejected by encodeMesh and decodeMesh.
+    MeshAsset badOffset(&pool);
+    badOffset.vertices = built.vertices;
+    badOffset.indices = built.indices;
+    badOffset.meshlets = built.meshlets;
+    badOffset.meshletVertices = built.meshletVertices;
+    badOffset.meshletTriangles = built.meshletTriangles;
+    badOffset.meshlets[1].triangleOffset += 3u;
+    CHECK_FALSE(encodeMesh(badOffset));
+
+    MeshAsset badGlobalVertex(&pool);
+    badGlobalVertex.vertices = built.vertices;
+    badGlobalVertex.indices = built.indices;
+    badGlobalVertex.meshlets = built.meshlets;
+    badGlobalVertex.meshletVertices = built.meshletVertices;
+    badGlobalVertex.meshletTriangles = built.meshletTriangles;
+    badGlobalVertex.meshletVertices[0] = 0xFFFFFFFFu;
+    CHECK_FALSE(encodeMesh(badGlobalVertex));
 }

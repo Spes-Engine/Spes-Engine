@@ -249,6 +249,36 @@ struct ComputePipelineDesc {
     const char* debugName = nullptr;
 };
 
+// A mesh-shader pipeline (VK_EXT_mesh_shader): optional task shader, required mesh shader and (for
+// color output) a fragment shader. Shares bindless set 0 and push constants with graphics pipelines,
+// but is drawn with CommandList::drawMeshTasks() and rejects draw()/drawIndexed*() calls. Slang names
+// a lone task or mesh entry point "main" in SPIR-V.
+struct MeshPipelineDesc {
+    ShaderHandle taskShader;  // optional; invalid handle omits the task stage
+    const char* taskEntry = "main";
+    ShaderHandle meshShader;
+    const char* meshEntry = "main";
+    ShaderHandle fragmentShader;  // optional only for depth-only pipelines
+    const char* fragmentEntry = "fsMain";
+
+    PrimitiveTopology topology = PrimitiveTopology::TriangleList;
+    CullMode cullMode = CullMode::Back;
+    FrontFace frontFace = FrontFace::CounterClockwise;
+
+    bool depthTest = false;
+    bool depthWrite = false;
+    CompareOp depthCompare = CompareOp::GreaterEqual;  // the engine uses reverse-Z
+
+    bool blendEnable = false;
+
+    Format colorFormats[kMaxColorAttachments];
+    u32 colorFormatCount = 0;
+    Format depthFormat = Format::Undefined;
+
+    u32 pushConstantBytes = 0;  // at most kMaxPushConstantBytes, a multiple of 4
+    const char* debugName = nullptr;
+};
+
 // Vulkan-compatible 20-byte indirect index draw command written by compute shaders into an indirect
 // buffer. `firstInstance` is also visible to the vertex shader as SV_InstanceID.
 struct DrawIndexedIndirectCommand {

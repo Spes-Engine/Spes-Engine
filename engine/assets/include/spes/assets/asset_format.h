@@ -16,10 +16,17 @@
 namespace spes::assets {
 
 using AssetId = u64;
+// Version shared by texture, material and model containers. Mesh containers carry their own
+// version (kMeshFormatVersion) because mesh v3 appends a meshlet section.
 constexpr u32 kAssetFormatVersion = 2;
+constexpr u32 kLegacyMeshFormatVersion = 2;
+constexpr u32 kMeshFormatVersion = 3;
+
+constexpr u32 kMaxMeshletVertices = 64;
+constexpr u32 kMaxMeshletTriangles = 124;
 
 // Vertex layout flags stored in the mesh header. Only the interleaved 48-byte
-// {position, normal, uv, tangent} layout is supported in v2.
+// {position, normal, uv, tangent} layout is supported in v2 and v3.
 constexpr u32 kVertexLayoutPosition = 1u << 0u;
 constexpr u32 kVertexLayoutNormal = 1u << 1u;
 constexpr u32 kVertexLayoutUv0 = 1u << 2u;
@@ -45,12 +52,32 @@ struct MeshVertex {
 };
 static_assert(sizeof(MeshVertex) == 48, "unexpected mesh vertex size");
 
+// One meshlet (48 bytes, std430 layout). Triangles reference local vertex slots 0..vertexCount-1;
+// meshletVertices[vertexOffset + localSlot] gives the mesh-level u32 vertex index. Normal cone:
+// cone.xyz is the unit cone axis in local space and cone.w is sin(maxAngle) when maxAngle < 90 deg,
+// or 2.0f to disable cone culling for wide/degenerate cones. A meshlet is backfacing when
+// cone.w < 1.0f and dot(normalize(coneAxisWorld), normalize(centerWorld - cameraPosition)) >= cone.w.
+struct alignas(16) Meshlet {
+    u32 vertexOffset = 0;    // offset into meshletVertices
+    u32 triangleOffset = 0;  // byte offset into meshletTriangles (3 bytes per triangle)
+    u32 vertexCount = 0;     // <= kMaxMeshletVertices (64)
+    u32 triangleCount = 0;   // <= kMaxMeshletTriangles (124)
+    Vec4 boundingSphere{};   // xyz = local center, w = radius
+    Vec4 cone{0.0f, 1.0f, 0.0f, 2.0f};
+};
+static_assert(sizeof(Meshlet) == 48, "unexpected meshlet record size");
+
 struct MeshAsset {
     std::pmr::vector<MeshVertex> vertices;
     std::pmr::vector<u32> indices;
     BoundingBox bounds;
+    // Populated on v3 decode (empty after a legacy v2 decode) and by generateMeshlets().
+    std::pmr::vector<Meshlet> meshlets;
+    std::pmr::vector<u32> meshletVertices;
+    std::pmr::vector<u8> meshletTriangles;
     explicit MeshAsset(std::pmr::memory_resource* resource = std::pmr::get_default_resource())
-        : vertices(resource), indices(resource) {}
+        : vertices(resource), indices(resource), meshlets(resource), meshletVertices(resource),
+          meshletTriangles(resource) {}
 };
 
 struct TextureMip {
@@ -113,6 +140,16 @@ Result<BinaryBlob> encodeModel(const ModelAsset& model);
 // Gram-Schmidt orthonormalization. Meshes without usable UVs get a fallback tangent perpendicular
 // to the normal with handedness +1.
 Result<void> generateTangents(std::pmr::vector<MeshVertex>& vertices, const std::pmr::vector<u32>& indices);
+
+// Deterministic greedy meshlet generator. Partitions all indices.size() / 3 triangles into clusters
+// of at most 64 vertices and 124 triangles without modifying vertex or index order. Output arrays
+// must have their backing memory_resource already set.
+Result<void> generateMeshlets(MeshAsset& mesh);
+Result<void> generateMeshletsFromArrays(std::pmr::vector<Meshlet>& meshlets,
+                                        std::pmr::vector<u32>& meshletVertices,
+                                        std::pmr::vector<u8>& meshletTriangles,
+                                        std::span<const Vec3> positions, std::span<const Vec3> normals,
+                                        std::span<const u32> indices);
 
 Result<MeshAsset> decodeMesh(std::span<const u8> bytes, std::pmr::memory_resource& resource);
 Result<TextureAsset> decodeTexture(std::span<const u8> bytes, std::pmr::memory_resource& resource);

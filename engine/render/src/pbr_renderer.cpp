@@ -43,6 +43,10 @@ void PbrRendererDeleter::operator()(PbrRenderer* ptr) const {
 }
 
 Result<PbrRendererPtr> PbrRenderer::create(rhi::Device& device, const PbrRendererDesc& desc) {
+    if (desc.options.meshletPath == MeshletPath::ForceMesh && !device.info().meshShadersSupported) {
+        return makeError(ErrorCode::Unsupported,
+                         "ForceMesh meshlet path requested on a device without VK_EXT_mesh_shader");
+    }
     PbrRendererPtr renderer(spes::create<PbrRenderer>(defaultAllocator(), device, desc),
                             PbrRendererDeleter{});
     if (!renderer) {
@@ -178,6 +182,63 @@ Result<PbrRendererPtr> PbrRenderer::create(rhi::Device& device, const PbrRendere
     renderer->m_cullPipeline = cullPipeline.value();
     renderer->m_options = desc.options;
 
+    // Meshlet culling compute pipeline is needed by both the fallback and mesh-shader paths. New
+    // handles are assigned to renderer members immediately so the destructor releases them if a
+    // later creation step fails.
+    const Result<rhi::ShaderHandle> meshletCullShader =
+        loadRenderShader(device, "cull_meshlets", "meshlet_cull_shader");
+    if (!meshletCullShader) {
+        return meshletCullShader.error();
+    }
+    renderer->m_meshletCullShader = meshletCullShader.value();
+    const Result<rhi::PipelineHandle> meshletCullPipeline =
+        device.createComputePipeline({.computeShader = renderer->m_meshletCullShader,
+                                      .entry = "main",
+                                      .pushConstantBytes = sizeof(MeshletCullPushConstants),
+                                      .debugName = "meshlet_cull"});
+    if (!meshletCullPipeline) {
+        return meshletCullPipeline.error();
+    }
+    renderer->m_meshletCullPipeline = meshletCullPipeline.value();
+
+    if (device.info().meshShadersSupported) {
+        const Result<rhi::ShaderHandle> taskShader =
+            loadRenderShader(device, "meshlet_task", "meshlet_task_shader");
+        if (!taskShader) {
+            return taskShader.error();
+        }
+        renderer->m_meshletTaskShader = taskShader.value();
+        const Result<rhi::ShaderHandle> meshShader =
+            loadRenderShader(device, "meshlet_mesh", "meshlet_mesh_shader");
+        if (!meshShader) {
+            return meshShader.error();
+        }
+        renderer->m_meshletMeshShader = meshShader.value();
+
+        rhi::MeshPipelineDesc meshletDesc;
+        meshletDesc.taskShader = renderer->m_meshletTaskShader;
+        meshletDesc.taskEntry = "main";  // lone Slang entry point -> SPIR-V "main"
+        meshletDesc.meshShader = renderer->m_meshletMeshShader;
+        meshletDesc.meshEntry = "main";
+        meshletDesc.fragmentShader = renderer->m_pbrShader;
+        meshletDesc.fragmentEntry = "fsMain";
+        meshletDesc.cullMode = rhi::CullMode::Back;
+        meshletDesc.frontFace = rhi::FrontFace::CounterClockwise;
+        meshletDesc.depthTest = true;
+        meshletDesc.depthWrite = true;
+        meshletDesc.depthCompare = rhi::CompareOp::GreaterEqual;
+        meshletDesc.colorFormats[0] = desc.hdrFormat;
+        meshletDesc.colorFormatCount = 1;
+        meshletDesc.depthFormat = desc.depthFormat;
+        meshletDesc.pushConstantBytes = sizeof(MeshletPushConstants);
+        meshletDesc.debugName = "meshlet_pbr";
+        const Result<rhi::PipelineHandle> meshletPipeline = device.createMeshPipeline(meshletDesc);
+        if (!meshletPipeline) {
+            return meshletPipeline.error();
+        }
+        renderer->m_meshletPipeline = meshletPipeline.value();
+    }
+
     if (!desc.materials.empty()) {
         const usize sizeBytes = desc.materials.size() * sizeof(MaterialData);
         Result<rhi::BufferHandle> materials = uploadBuffer(device, desc.materials.data(), sizeBytes,
@@ -200,6 +261,16 @@ PbrRenderer::PbrRenderer(rhi::Device& device, const PbrRendererDesc& desc)
 PbrRenderer::~PbrRenderer() {
     if (m_materialBuffer.isValid())
         m_device.destroyBuffer(m_materialBuffer);
+    if (m_meshletPipeline.isValid())
+        m_device.destroyPipeline(m_meshletPipeline);
+    if (m_meshletCullPipeline.isValid())
+        m_device.destroyPipeline(m_meshletCullPipeline);
+    if (m_meshletMeshShader.isValid())
+        m_device.destroyShader(m_meshletMeshShader);
+    if (m_meshletTaskShader.isValid())
+        m_device.destroyShader(m_meshletTaskShader);
+    if (m_meshletCullShader.isValid())
+        m_device.destroyShader(m_meshletCullShader);
     if (m_cullPipeline.isValid())
         m_device.destroyPipeline(m_cullPipeline);
     if (m_shadowPipeline.isValid())
@@ -356,6 +427,99 @@ void PbrRenderer::drawInstancesIndirect(rhi::CommandList& commands, const GpuIns
 
 void PbrRenderer::endScene(rhi::CommandList& commands) {
     commands.endRendering();
+}
+
+Result<void> PbrRenderer::setMeshletPath(MeshletPath path) {
+    if (path == MeshletPath::ForceMesh && !m_device.info().meshShadersSupported) {
+        return makeError(ErrorCode::Unsupported,
+                         "ForceMesh meshlet path requested on a device without VK_EXT_mesh_shader");
+    }
+    m_options.meshletPath = path;
+    return {};
+}
+
+void PbrRenderer::clearMeshletCullBuffers(rhi::CommandList& commands, const GpuInstances& instances) {
+    if (instances.meshletCountBuffer().isValid()) {
+        commands.clearBuffer(instances.meshletCountBuffer(), 0);
+    }
+    if (instances.meshletCommandBuffer().isValid()) {
+        commands.clearBuffer(instances.meshletCommandBuffer(), 0);
+    }
+}
+
+void PbrRenderer::cullMeshlets(rhi::CommandList& commands, const GpuInstances& instances, Vec3 cameraPosition,
+                               const FrustumPlanes& frustum) {
+    if (instances.meshletCandidateCount() == 0) {
+        return;
+    }
+    MeshletCullPushConstants pc{};
+    pc.candidateBufferIndex = instances.meshletCandidateBufferIndex();
+    pc.commandBufferIndex = instances.meshletCommandBufferIndex();
+    pc.countBufferIndex = instances.meshletCountBufferIndex();
+    pc.visibleBufferIndex = instances.meshletVisibleBufferIndex();
+    pc.cameraPosition = cameraPosition;
+    pc.candidateCount = instances.meshletCandidateCount();
+    pc.frustum = frustum;
+    commands.bindComputePipeline(m_meshletCullPipeline);
+    commands.setPushConstants(&pc, sizeof(pc));
+    const u32 groups = (pc.candidateCount + kMeshletCullWorkgroupSize - 1u) / kMeshletCullWorkgroupSize;
+    commands.dispatch(groups, 1, 1);
+}
+
+void PbrRenderer::drawMeshletsIndirect(rhi::CommandList& commands, const GpuInstances& instances) {
+    if (instances.meshletCandidateCount() == 0) {
+        return;
+    }
+    PbrPushConstants pc{};
+    pc.frameBufferIndex = m_frameBufferIndex;
+    pc.materialBufferIndex = m_materialBufferIndex;
+    pc.flags = 4u;  // instanced: read transform, material and flags from the GPU instance buffer
+    pc.instanceBufferIndex = instances.instanceBufferIndex();
+
+    const Mesh& merged = instances.mergedMesh();
+    commands.bindPipeline(m_pbrPipeline);
+    commands.bindVertexBuffer(0, merged.vertexBuffer, 0);
+    commands.bindIndexBuffer(instances.meshletFlatIndexBuffer(), rhi::IndexType::Uint32, 0);
+    commands.setPushConstants(&pc, sizeof(pc));
+
+    constexpr u32 kStride = sizeof(rhi::DrawIndexedIndirectCommand);
+    if (gpuCullingCountDriven()) {
+        commands.drawIndexedIndirectCount(instances.meshletCommandBuffer(), 0, instances.meshletCountBuffer(),
+                                          0, instances.meshletCandidateCount(), kStride);
+    } else {
+        // Slots past visibleCount were cleared to zero by clearMeshletCullBuffers(), so drawing
+        // every capacity slot issues only zero-index no-op commands beyond the visible count.
+        for (u32 i = 0; i < instances.meshletCandidateCount(); ++i) {
+            commands.drawIndexedIndirect(instances.meshletCommandBuffer(), static_cast<usize>(i) * kStride, 1,
+                                         kStride);
+        }
+    }
+}
+
+void PbrRenderer::drawMeshlets(rhi::CommandList& commands, const GpuInstances& instances) {
+    if (instances.meshletCandidateCount() == 0 || !m_meshletPipeline.isValid() ||
+        activeMeshletPath() != MeshletPath::ForceMesh) {
+        return;
+    }
+    MeshletPushConstants pc{};
+    pc.candidateCount = instances.meshletCandidateCount();
+    pc.candidateBufferIndex = instances.meshletCandidateBufferIndex();
+    pc.visibleBufferIndex = instances.meshletVisibleBufferIndex();
+    pc.countBufferIndex = instances.meshletCountBufferIndex();
+    pc.meshletBufferIndex = instances.meshletTableBufferIndex();
+    pc.meshletVertIndexBufferIndex = instances.meshletVertexIndexBufferIndex();
+    pc.meshletTriWordBufferIndex = instances.meshletPackedTriangleBufferIndex();
+    pc.meshletSourceVertexBufferIndex = instances.meshletSourceVertexBufferIndex();
+    pc.frameBufferIndex = m_frameBufferIndex;
+    pc.materialBufferIndex = m_materialBufferIndex;
+    pc.materialIndex = 0;
+    pc.flags = 4u;
+    pc.instanceBufferIndex = instances.instanceBufferIndex();
+
+    commands.bindPipeline(m_meshletPipeline);
+    commands.setPushConstants(&pc, sizeof(pc));
+    const u32 groups = (instances.meshletCandidateCount() + kMeshletTaskThreads - 1u) / kMeshletTaskThreads;
+    commands.drawMeshTasks(groups, 1, 1);
 }
 
 void PbrRenderer::drawTonemap(rhi::CommandList& commands, rhi::TextureHandle hdrColor,

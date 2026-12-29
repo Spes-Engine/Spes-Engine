@@ -17,7 +17,7 @@
 namespace spes::assets {
 namespace {
 
-constexpr u32 kImporterVersion = 2;
+constexpr u32 kImporterVersion = 3;
 constexpr u32 kMaxImportVertices = 500'000;
 constexpr u32 kMaxImportIndices = 1'500'000;
 constexpr u32 kMaxImportTexDimension = 4096;
@@ -922,6 +922,9 @@ Result<ImportResult> AssetDatabase::importGltf(std::string_view sourcePath) {
                 expandBounds(meshAsset.bounds, vtx.position);
             }
 
+            if (const Result<void> meshlets = generateMeshlets(meshAsset); !meshlets) {
+                return meshlets.error();
+            }
             auto encoded = encodeMesh(meshAsset);
             if (!encoded) {
                 return encoded.error();

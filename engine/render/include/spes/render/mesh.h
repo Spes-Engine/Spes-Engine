@@ -2,6 +2,7 @@
 
 #include <memory_resource>
 
+#include "spes/assets/asset_format.h"
 #include "spes/core/memory_resource.h"
 #include "spes/core/result.h"
 #include "spes/math/mat.h"
@@ -13,10 +14,17 @@ namespace spes::render {
 
 // CPU-side mesh, stored in pmr containers so callers control its backing memory.
 struct MeshData {
-    explicit MeshData(std::pmr::memory_resource* resource) : vertices(resource), indices(resource) {}
+    explicit MeshData(std::pmr::memory_resource* resource)
+        : vertices(resource), indices(resource), meshlets(resource), meshletVertices(resource),
+          meshletTriangles(resource) {}
 
     std::pmr::vector<Vertex> vertices;
     std::pmr::vector<u32> indices;
+    // Optional meshlets (48-byte records from assets, u32 mesh vertex indices, u8 local triangle
+    // indices). Filled from MeshAsset on model import/load; GpuInstances generates them when empty.
+    std::pmr::vector<assets::Meshlet> meshlets;
+    std::pmr::vector<u32> meshletVertices;
+    std::pmr::vector<u8> meshletTriangles;
 };
 
 // A unit cube centered at the origin (half extent 0.5): 24 vertices (4 per face, so each face has its

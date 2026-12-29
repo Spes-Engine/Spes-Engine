@@ -18,7 +18,7 @@ if(SPES_BUILD_TESTS)
     if(SPES_PBR_TEST_RUNNER OR WIN32)
         add_test(NAME spes_sample_pbr
             COMMAND ${SPES_PBR_TEST_RUNNER} "$<TARGET_FILE:spes_sample_pbr>"
-                    --frames=8 --validation)
+                    --frames=8 --validation --meshlets=auto)
         set_tests_properties(spes_sample_pbr PROPERTIES
             SKIP_RETURN_CODE 77
             ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;TSAN_OPTIONS=suppressions=${SPES_TSAN_SUPPRESSIONS}")
@@ -40,7 +40,7 @@ if(SPES_BUILD_TESTS)
                 COMMAND ${SPES_PBR_TEST_RUNNER} "$<TARGET_FILE:spes_sample_pbr>"
                         "--assets=${SPES_PBR_SMOKE_ASSETS}" "--model=test_quad.model"
                         "--environment=${CMAKE_SOURCE_DIR}/tests/data/test_environment.hdr"
-                        --frames=8 --validation)
+                        --frames=8 --validation --meshlets=auto)
             set_tests_properties(spes_sample_pbr_model PROPERTIES
                 SKIP_RETURN_CODE 77
                 ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;TSAN_OPTIONS=suppressions=${SPES_TSAN_SUPPRESSIONS}")

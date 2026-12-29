@@ -135,6 +135,8 @@ void VulkanCommandList::begin() {
 
     m_undo.clear();
     m_hasPipeline = false;
+    m_pipelineKind = PipelineKind::Graphics;
+    m_pushStages = 0;
     m_recording = true;
     m_ended = false;
     m_inRendering = false;
@@ -608,8 +610,8 @@ void VulkanCommandList::bindPipeline(PipelineHandle pipeline) {
         fail("bindPipeline(): not recording, or the pipeline handle is invalid");
         return;
     }
-    if (record->kind != PipelineKind::Graphics) {
-        fail("bindPipeline(): the pipeline is not a graphics pipeline");
+    if (record->kind != PipelineKind::Graphics && record->kind != PipelineKind::Mesh) {
+        fail("bindPipeline(): the pipeline is not a graphics or mesh pipeline");
         return;
     }
     vkCmdBindPipeline(m_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, record->pipeline);
@@ -617,10 +619,10 @@ void VulkanCommandList::bindPipeline(PipelineHandle pipeline) {
     vkCmdBindDescriptorSets(m_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, record->layout, 0, 1,
                             &bindlessSet, 0, nullptr);
     m_hasPipeline = true;
-    m_pipelineKind = PipelineKind::Graphics;
+    m_pipelineKind = record->kind;
     m_pipelineLayout = record->layout;
     m_pushConstantBytes = record->pushConstantBytes;
-    m_pushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    m_pushStages = record->pushStages;
 }
 
 void VulkanCommandList::bindComputePipeline(PipelineHandle pipeline) {
@@ -641,7 +643,7 @@ void VulkanCommandList::bindComputePipeline(PipelineHandle pipeline) {
     m_pipelineKind = PipelineKind::Compute;
     m_pipelineLayout = record->layout;
     m_pushConstantBytes = record->pushConstantBytes;
-    m_pushStages = VK_SHADER_STAGE_COMPUTE_BIT;
+    m_pushStages = record->pushStages;
 }
 
 void VulkanCommandList::bindVertexBuffer(u32 slot, BufferHandle buffer, usize offsetBytes) {
@@ -739,6 +741,19 @@ void VulkanCommandList::drawIndexedIndirectCount(BufferHandle args, usize offset
     }
     vkCmdDrawIndexedIndirectCount(m_commandBuffer, argRecord->buffer, offset, countRecord->buffer,
                                   countOffset, maxDrawCount, stride);
+}
+
+void VulkanCommandList::drawMeshTasks(u32 groupsX, u32 groupsY, u32 groupsZ) {
+    if (!m_recording || !m_inRendering || !m_hasPipeline || m_pipelineKind != PipelineKind::Mesh) {
+        fail("drawMeshTasks(): needs an active render pass and a bound mesh pipeline");
+        return;
+    }
+    if (groupsX == 0 || groupsY == 0 || groupsZ == 0 || groupsX > m_device.maxTaskWorkGroupCount(0) ||
+        groupsY > m_device.maxTaskWorkGroupCount(1) || groupsZ > m_device.maxTaskWorkGroupCount(2)) {
+        fail("drawMeshTasks(): invalid workgroup count");
+        return;
+    }
+    vkCmdDrawMeshTasksEXT(m_commandBuffer, groupsX, groupsY, groupsZ);
 }
 
 void VulkanCommandList::dispatch(u32 groupsX, u32 groupsY, u32 groupsZ) {

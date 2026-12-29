@@ -5,6 +5,7 @@ spes_add_module(assets
         src/cgltf_impl.cpp
         src/gltf_importer.cpp
         src/hdr_image.cpp
+        src/meshlet_generator.cpp
         src/stb_image_impl.cpp
     DEPENDS
         spes::core

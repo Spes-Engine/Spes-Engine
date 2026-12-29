@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(SpesEngine
-    VERSION 0.12.0
+    VERSION 0.13.0
     DESCRIPTION "Spes Engine: an open-source, cross-platform game engine"
     LANGUAGES CXX)
 

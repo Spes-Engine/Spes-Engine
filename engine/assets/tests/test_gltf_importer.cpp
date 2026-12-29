@@ -83,6 +83,9 @@ TEST_CASE("gltf fixture imports assets with dependencies and cache hits") {
     CHECK(mesh.value().indices.size() == 6);
     CHECK(mesh.value().bounds.min.y == doctest::Approx(-1.0f));
     CHECK(mesh.value().bounds.max.y == doctest::Approx(1.0f));
+    CHECK_FALSE(mesh.value().meshlets.empty());
+    CHECK(mesh.value().meshletTriangles.size() == mesh.value().indices.size());
+    CHECK(mesh.value().meshletVertices.size() >= 3u);
     for (const auto& vtx : mesh.value().vertices) {
         CHECK(vtx.normal.z == doctest::Approx(1.0f));
     }

@@ -55,4 +55,44 @@ std::pmr::vector<u32> FrustumCulling::cullInstancesReference(std::span<const Gpu
     return visible;
 }
 
+std::pmr::vector<u32> FrustumCulling::cullMeshletsReference(std::span<const GpuMeshletCandidate> candidates,
+                                                            Vec3 cameraPosition, const FrustumPlanes& frustum,
+                                                            std::pmr::memory_resource& resource) {
+    std::pmr::vector<u32> visible(&resource);
+    visible.reserve(candidates.size());
+    for (u32 i = 0; i < candidates.size(); ++i) {
+        const GpuMeshletCandidate& c = candidates[i];
+        if (!isSphereVisible(frustum, Vec3(c.worldSphere.x, c.worldSphere.y, c.worldSphere.z),
+                             c.worldSphere.w)) {
+            continue;
+        }
+        if (c.worldCone.w <= 1.0f) {
+            f32 dx = c.worldSphere.x - cameraPosition.x;
+            f32 dy = c.worldSphere.y - cameraPosition.y;
+            f32 dz = c.worldSphere.z - cameraPosition.z;
+            const f32 distSq = dx * dx + dy * dy + dz * dz;
+            const f32 ax = c.worldCone.x;
+            const f32 ay = c.worldCone.y;
+            const f32 az = c.worldCone.z;
+            const f32 axisLen = std::sqrt(ax * ax + ay * ay + az * az);
+            if (distSq > 1e-12f && axisLen > 1e-12f) {
+                const f32 invDist = 1.0f / std::sqrt(distSq);
+                dx *= invDist;
+                dy *= invDist;
+                dz *= invDist;
+                const f32 nx = ax / axisLen;
+                const f32 ny = ay / axisLen;
+                const f32 nz = az / axisLen;
+                const f32 dotValue = nx * dx + ny * dy + nz * dz;
+                // Back-facing: view ray agrees with the normal cone axis past sin(maxAngle).
+                if (dotValue > c.worldCone.w) {
+                    continue;
+                }
+            }
+        }
+        visible.push_back(i);
+    }
+    return visible;
+}
+
 }  // namespace spes::render

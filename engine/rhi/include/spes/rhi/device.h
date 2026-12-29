@@ -17,7 +17,8 @@ struct DeviceInfo {
     u32 apiMajor = 0;
     u32 apiMinor = 0;
     u32 apiPatch = 0;
-    bool drawIndirectCount = false;  // drawIndexedIndirectCount() is available (Vulkan 1.2 core feature)
+    bool drawIndirectCount = false;     // drawIndexedIndirectCount() is available (Vulkan 1.2 core feature)
+    bool meshShadersSupported = false;  // VK_EXT_mesh_shader with taskShader and meshShader features
 };
 
 // Records GPU commands. Obtain one from Device::createCommandList(), then:
@@ -87,6 +88,11 @@ public:
     virtual void drawIndexedIndirectCount(BufferHandle args, usize offset, BufferHandle countBuffer,
                                           usize countOffset, u32 maxDrawCount, u32 stride) = 0;
 
+    // Mesh-shader draw: launches groupsX * groupsY * groupsZ task workgroups (when the pipeline has a
+    // task shader) or mesh workgroups (when it does not). Needs an active render pass and a mesh
+    // pipeline bound with bindPipeline(). Not supported when !DeviceInfo::meshShadersSupported.
+    virtual void drawMeshTasks(u32 groupsX, u32 groupsY = 1, u32 groupsZ = 1) = 0;
+
     // Compute dispatch. The bound pipeline must be a compute pipeline and no render pass may be active.
     virtual void dispatch(u32 groupsX, u32 groupsY = 1, u32 groupsZ = 1) = 0;
     virtual void dispatchIndirect(BufferHandle args, usize offset) = 0;
@@ -137,6 +143,8 @@ public:
 
     virtual Result<PipelineHandle> createGraphicsPipeline(const GraphicsPipelineDesc& desc) = 0;
     virtual Result<PipelineHandle> createComputePipeline(const ComputePipelineDesc& desc) = 0;
+    // Returns ErrorCode::Unsupported when info().meshShadersSupported is false.
+    virtual Result<PipelineHandle> createMeshPipeline(const MeshPipelineDesc& desc) = 0;
     virtual void destroyPipeline(PipelineHandle pipeline) = 0;
 
     virtual Result<std::unique_ptr<CommandList>> createCommandList() = 0;

@@ -76,13 +76,14 @@ struct ShaderRecord {
     VkShaderModule module = VK_NULL_HANDLE;
 };
 
-enum class PipelineKind : u8 { Graphics, Compute };
+enum class PipelineKind : u8 { Graphics, Compute, Mesh };
 
 struct PipelineRecord {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     u32 pushConstantBytes = 0;
     PipelineKind kind = PipelineKind::Graphics;
+    VkShaderStageFlags pushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 };
 
 inline constexpr u32 kFramesInFlight = 2;
@@ -191,7 +192,11 @@ public:
 
     Result<PipelineHandle> createGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
     Result<PipelineHandle> createComputePipeline(const ComputePipelineDesc& desc) override;
+    Result<PipelineHandle> createMeshPipeline(const MeshPipelineDesc& desc) override;
     void destroyPipeline(PipelineHandle pipeline) override;
+
+    // Upper bound on drawMeshTasks group counts per axis (from VkPhysicalDeviceMeshShaderPropertiesEXT).
+    u32 maxTaskWorkGroupCount(u32 axis) const { return m_maxTaskWorkGroupCount[axis]; }
 
     Result<std::unique_ptr<CommandList>> createCommandList() override;
     Result<void> submit(CommandList& commands) override;
@@ -259,6 +264,7 @@ private:
     bool m_debugUtils = false;
     bool m_surfaceSupported = false;    // VK_KHR_surface and a platform surface extension are enabled
     bool m_swapchainSupported = false;  // VK_KHR_swapchain is enabled on the device
+    u32 m_maxTaskWorkGroupCount[3] = {0, 0, 0};
 
     DeviceInfo m_info;
     std::atomic<u32> m_diagnosticErrors{0};
@@ -336,6 +342,7 @@ public:
     void drawIndexedIndirect(BufferHandle args, usize offset, u32 drawCount, u32 stride) override;
     void drawIndexedIndirectCount(BufferHandle args, usize offset, BufferHandle countBuffer,
                                   usize countOffset, u32 maxDrawCount, u32 stride) override;
+    void drawMeshTasks(u32 groupsX, u32 groupsY, u32 groupsZ) override;
     void dispatch(u32 groupsX, u32 groupsY, u32 groupsZ) override;
     void dispatchIndirect(BufferHandle args, usize offset) override;
 

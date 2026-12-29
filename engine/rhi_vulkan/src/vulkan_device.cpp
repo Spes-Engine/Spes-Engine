@@ -200,9 +200,10 @@ VkFormat toVkFormat(Format format) {
 }
 
 StateInfo stateInfo(ResourceState state) {
-    constexpr VkPipelineStageFlags2 kShaderStages = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
-                                                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
-                                                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    constexpr VkPipelineStageFlags2 kShaderStages =
+        VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT |
+        VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT;
     constexpr VkPipelineStageFlags2 kDepthStages =
         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
 
@@ -377,12 +378,24 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
             makeInfo<VkPhysicalDeviceVulkan12Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
         VkPhysicalDeviceVulkan11Features features11 =
             makeInfo<VkPhysicalDeviceVulkan11Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES);
-        features12.pNext = &features13;
+        VkPhysicalDeviceMeshShaderFeaturesEXT meshFeatures = makeInfo<VkPhysicalDeviceMeshShaderFeaturesEXT>(
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT);
         features11.pNext = &features12;
+        features12.pNext = &features13;
+        features13.pNext = &meshFeatures;
         VkPhysicalDeviceFeatures2 features2 =
             makeInfo<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
         features2.pNext = &features11;
         vkGetPhysicalDeviceFeatures2(candidate, &features2);
+
+        u32 candidateExtCount = 0;
+        vkEnumerateDeviceExtensionProperties(candidate, nullptr, &candidateExtCount, nullptr);
+        std::pmr::vector<VkExtensionProperties> candidateExtensions(candidateExtCount, &m_resource);
+        vkEnumerateDeviceExtensionProperties(candidate, nullptr, &candidateExtCount,
+                                             candidateExtensions.data());
+        const bool meshExt = containsName(candidateExtensions, VK_EXT_MESH_SHADER_EXTENSION_NAME);
+        const bool meshSupported =
+            meshExt && meshFeatures.taskShader == VK_TRUE && meshFeatures.meshShader == VK_TRUE;
         if (features13.dynamicRendering == VK_FALSE || features13.synchronization2 == VK_FALSE ||
             features11.shaderDrawParameters == VK_FALSE || features2.features.samplerAnisotropy == VK_FALSE ||
             features2.features.drawIndirectFirstInstance == VK_FALSE ||
@@ -420,6 +433,7 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
             m_queueFamily = family;
             bestProperties = properties;
             m_info.drawIndirectCount = features12.drawIndirectCount == VK_TRUE;
+            m_info.meshShadersSupported = meshSupported;
         }
     }
     if (m_physicalDevice == VK_NULL_HANDLE) {
@@ -433,6 +447,19 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
     m_info.apiMajor = VK_API_VERSION_MAJOR(bestProperties.apiVersion);
     m_info.apiMinor = VK_API_VERSION_MINOR(bestProperties.apiVersion);
     m_info.apiPatch = VK_API_VERSION_PATCH(bestProperties.apiVersion);
+
+    if (m_info.meshShadersSupported) {
+        VkPhysicalDeviceMeshShaderPropertiesEXT meshProps = makeInfo<VkPhysicalDeviceMeshShaderPropertiesEXT>(
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT);
+        VkPhysicalDeviceProperties2 props2 =
+            makeInfo<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+        props2.pNext = &meshProps;
+        vkGetPhysicalDeviceProperties2(m_physicalDevice, &props2);
+        for (u32 i = 0; i < 3; ++i) {
+            m_maxTaskWorkGroupCount[i] =
+                std::min(meshProps.maxTaskWorkGroupCount[i], meshProps.maxMeshWorkGroupCount[i]);
+        }
+    }
 
     // Logical device.
     const f32 queuePriority = 1.0f;
@@ -459,8 +486,15 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
     VkPhysicalDeviceVulkan11Features enabled11 =
         makeInfo<VkPhysicalDeviceVulkan11Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES);
     enabled11.shaderDrawParameters = VK_TRUE;
-    enabled12.pNext = &enabled13;
     enabled11.pNext = &enabled12;
+    enabled12.pNext = &enabled13;
+    VkPhysicalDeviceMeshShaderFeaturesEXT enabledMesh = makeInfo<VkPhysicalDeviceMeshShaderFeaturesEXT>(
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT);
+    if (m_info.meshShadersSupported) {
+        enabledMesh.taskShader = VK_TRUE;
+        enabledMesh.meshShader = VK_TRUE;
+    }
+    enabled13.pNext = &enabledMesh;
     VkPhysicalDeviceFeatures2 enabledFeatures =
         makeInfo<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
     enabledFeatures.features.samplerAnisotropy = VK_TRUE;
@@ -474,16 +508,22 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
                                          deviceExtensions.data());
     m_swapchainSupported =
         m_surfaceSupported && containsName(deviceExtensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-    const char* const swapchainExtension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    const char* deviceExtensionNames[2] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+                                           VK_EXT_MESH_SHADER_EXTENSION_NAME};
+    u32 enabledDeviceExtensionCount = 0;
+    if (m_swapchainSupported) {
+        deviceExtensionNames[enabledDeviceExtensionCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    }
+    if (m_info.meshShadersSupported) {
+        deviceExtensionNames[enabledDeviceExtensionCount++] = VK_EXT_MESH_SHADER_EXTENSION_NAME;
+    }
 
     VkDeviceCreateInfo deviceInfo = makeInfo<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO);
     deviceInfo.pNext = &enabledFeatures;
     deviceInfo.queueCreateInfoCount = 1;
     deviceInfo.pQueueCreateInfos = &queueInfo;
-    if (m_swapchainSupported) {
-        deviceInfo.enabledExtensionCount = 1;
-        deviceInfo.ppEnabledExtensionNames = &swapchainExtension;
-    }
+    deviceInfo.enabledExtensionCount = enabledDeviceExtensionCount;
+    deviceInfo.ppEnabledExtensionNames = enabledDeviceExtensionCount > 0 ? deviceExtensionNames : nullptr;
     if (vkCreateDevice(m_physicalDevice, &deviceInfo, nullptr, &m_device) != VK_SUCCESS) {
         return makeError(ErrorCode::Unsupported, "vkCreateDevice failed");
     }
@@ -534,9 +574,10 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
         return bindless.error();
     }
 
-    SPES_LOG_INFO(kLogCategory, "device: %s (Vulkan %u.%u.%u)%s%s", m_info.name, m_info.apiMajor,
+    SPES_LOG_INFO(kLogCategory, "device: %s (Vulkan %u.%u.%u)%s%s%s", m_info.name, m_info.apiMajor,
                   m_info.apiMinor, m_info.apiPatch, useValidation ? ", validation on" : "",
-                  m_swapchainSupported ? ", can present" : "");
+                  m_swapchainSupported ? ", can present" : "",
+                  m_info.meshShadersSupported ? ", mesh shaders supported" : "");
     return {};
 }
 
@@ -548,8 +589,9 @@ Result<void> VulkanDevice::initializeBindless() {
     // bound and update-after-bind so individual slots can be written without touching others, and are
     // shared with compute shaders.
     constexpr u32 kBindingCount = 10;
-    constexpr VkShaderStageFlags kStages =
-        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+    constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
+                                           VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_TASK_BIT_EXT |
+                                           VK_SHADER_STAGE_MESH_BIT_EXT;
     VkDescriptorSetLayoutBinding bindings[kBindingCount]{};
     bindings[0] = {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessTextureCount, kStages, nullptr};
     bindings[1] = {1, VK_DESCRIPTOR_TYPE_SAMPLER, kBindlessSamplerCount, kStages, nullptr};
@@ -1269,6 +1311,7 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
         return makeError(ErrorCode::OutOfMemory, "vkCreatePipelineLayout failed");
     }
     record.pushConstantBytes = desc.pushConstantBytes;
+    record.pushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -1411,6 +1454,7 @@ Result<PipelineHandle> VulkanDevice::createComputePipeline(const ComputePipeline
     PipelineRecord record;
     record.kind = PipelineKind::Compute;
     record.pushConstantBytes = desc.pushConstantBytes;
+    record.pushStages = VK_SHADER_STAGE_COMPUTE_BIT;
     if (vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &record.layout) != VK_SUCCESS) {
         return makeError(ErrorCode::OutOfMemory, "vkCreatePipelineLayout failed");
     }
@@ -1429,6 +1473,161 @@ Result<PipelineHandle> VulkanDevice::createComputePipeline(const ComputePipeline
         VK_SUCCESS) {
         vkDestroyPipelineLayout(m_device, record.layout, nullptr);
         return makeError(ErrorCode::InvalidArgument, "could not create the compute pipeline");
+    }
+    setDebugName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(record.pipeline), desc.debugName);
+    return m_pipelines.add(record);
+}
+
+Result<PipelineHandle> VulkanDevice::createMeshPipeline(const MeshPipelineDesc& desc) {
+    if (!m_info.meshShadersSupported) {
+        return makeError(ErrorCode::Unsupported, "mesh shaders are not supported by this device");
+    }
+    const ShaderRecord* taskShader = desc.taskShader.isValid() ? m_shaders.get(desc.taskShader) : nullptr;
+    if (desc.taskShader.isValid() && (taskShader == nullptr || desc.taskEntry == nullptr)) {
+        return makeError(ErrorCode::InvalidArgument, "mesh pipeline task shader or entry is invalid");
+    }
+    const ShaderRecord* meshShader = m_shaders.get(desc.meshShader);
+    const ShaderRecord* fragmentShader =
+        desc.fragmentShader.isValid() ? m_shaders.get(desc.fragmentShader) : nullptr;
+    const bool depthOnly = desc.colorFormatCount == 0 && desc.depthFormat != Format::Undefined;
+    if (meshShader == nullptr || desc.meshEntry == nullptr ||
+        (!depthOnly && (fragmentShader == nullptr || desc.fragmentEntry == nullptr))) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "mesh pipeline needs a valid mesh shader and fragment shader unless "
+                         "depth-only, with non-null entry names");
+    }
+    if (desc.colorFormatCount > kMaxColorAttachments) {
+        return makeError(ErrorCode::InvalidArgument, "mesh pipeline exceeds color attachment limit");
+    }
+    if (desc.pushConstantBytes > kMaxPushConstantBytes || desc.pushConstantBytes % 4 != 0) {
+        return makeError(ErrorCode::InvalidArgument, "push constant size must be a multiple of 4 and <= 128");
+    }
+
+    constexpr VkShaderStageFlags kPushStages =
+        VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkPushConstantRange pushRange{kPushStages, 0, desc.pushConstantBytes};
+    VkPipelineLayoutCreateInfo layoutInfo =
+        makeInfo<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+    layoutInfo.setLayoutCount = 1;
+    layoutInfo.pSetLayouts = &m_bindlessLayout;
+    if (desc.pushConstantBytes > 0) {
+        layoutInfo.pushConstantRangeCount = 1;
+        layoutInfo.pPushConstantRanges = &pushRange;
+    }
+    PipelineRecord record;
+    record.kind = PipelineKind::Mesh;
+    record.pushConstantBytes = desc.pushConstantBytes;
+    record.pushStages = kPushStages;
+    if (vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &record.layout) != VK_SUCCESS) {
+        return makeError(ErrorCode::OutOfMemory, "vkCreatePipelineLayout failed");
+    }
+
+    VkPipelineShaderStageCreateInfo stages[3]{};
+    u32 stageCount = 0;
+    if (taskShader != nullptr) {
+        stages[stageCount] =
+            makeInfo<VkPipelineShaderStageCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
+        stages[stageCount].stage = VK_SHADER_STAGE_TASK_BIT_EXT;
+        stages[stageCount].module = taskShader->module;
+        stages[stageCount].pName = desc.taskEntry;
+        ++stageCount;
+    }
+    stages[stageCount] =
+        makeInfo<VkPipelineShaderStageCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
+    stages[stageCount].stage = VK_SHADER_STAGE_MESH_BIT_EXT;
+    stages[stageCount].module = meshShader->module;
+    stages[stageCount].pName = desc.meshEntry;
+    ++stageCount;
+    if (!depthOnly) {
+        stages[stageCount] =
+            makeInfo<VkPipelineShaderStageCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
+        stages[stageCount].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        stages[stageCount].module = fragmentShader->module;
+        stages[stageCount].pName = desc.fragmentEntry;
+        ++stageCount;
+    }
+
+    VkPipelineVertexInputStateCreateInfo vertexInput = makeInfo<VkPipelineVertexInputStateCreateInfo>(
+        VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly = makeInfo<VkPipelineInputAssemblyStateCreateInfo>(
+        VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
+    inputAssembly.topology = toVkTopology(desc.topology);
+
+    VkPipelineViewportStateCreateInfo viewport =
+        makeInfo<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
+    viewport.viewportCount = 1;
+    viewport.scissorCount = 1;
+
+    VkPipelineRasterizationStateCreateInfo raster = makeInfo<VkPipelineRasterizationStateCreateInfo>(
+        VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = toVkCullMode(desc.cullMode);
+    raster.frontFace = desc.frontFace == FrontFace::CounterClockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE
+                                                                     : VK_FRONT_FACE_CLOCKWISE;
+    raster.lineWidth = 1.0f;
+
+    VkPipelineMultisampleStateCreateInfo multisample = makeInfo<VkPipelineMultisampleStateCreateInfo>(
+        VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    VkPipelineDepthStencilStateCreateInfo depthStencil = makeInfo<VkPipelineDepthStencilStateCreateInfo>(
+        VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
+    depthStencil.depthTestEnable = desc.depthTest ? VK_TRUE : VK_FALSE;
+    depthStencil.depthWriteEnable = desc.depthWrite ? VK_TRUE : VK_FALSE;
+    depthStencil.depthCompareOp = toVkCompareOp(desc.depthCompare);
+
+    VkPipelineColorBlendAttachmentState blendAttachments[kMaxColorAttachments]{};
+    VkFormat colorFormats[kMaxColorAttachments]{};
+    for (u32 i = 0; i < desc.colorFormatCount; ++i) {
+        colorFormats[i] = toVkFormat(desc.colorFormats[i]);
+        blendAttachments[i].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                             VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        if (desc.blendEnable) {
+            blendAttachments[i].blendEnable = VK_TRUE;
+            blendAttachments[i].srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            blendAttachments[i].dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            blendAttachments[i].colorBlendOp = VK_BLEND_OP_ADD;
+            blendAttachments[i].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            blendAttachments[i].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            blendAttachments[i].alphaBlendOp = VK_BLEND_OP_ADD;
+        }
+    }
+    VkPipelineColorBlendStateCreateInfo blend = makeInfo<VkPipelineColorBlendStateCreateInfo>(
+        VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
+    blend.attachmentCount = desc.colorFormatCount;
+    blend.pAttachments = blendAttachments;
+
+    const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic =
+        makeInfo<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
+    dynamic.dynamicStateCount = 2;
+    dynamic.pDynamicStates = dynamicStates;
+
+    VkPipelineRenderingCreateInfo rendering =
+        makeInfo<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
+    rendering.colorAttachmentCount = desc.colorFormatCount;
+    rendering.pColorAttachmentFormats = colorFormats;
+    rendering.depthAttachmentFormat = toVkFormat(desc.depthFormat);
+
+    VkGraphicsPipelineCreateInfo pipelineInfo =
+        makeInfo<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
+    pipelineInfo.pNext = &rendering;
+    pipelineInfo.stageCount = stageCount;
+    pipelineInfo.pStages = stages;
+    pipelineInfo.pVertexInputState = &vertexInput;
+    pipelineInfo.pInputAssemblyState = &inputAssembly;
+    pipelineInfo.pViewportState = &viewport;
+    pipelineInfo.pRasterizationState = &raster;
+    pipelineInfo.pMultisampleState = &multisample;
+    pipelineInfo.pDepthStencilState = &depthStencil;
+    pipelineInfo.pColorBlendState = &blend;
+    pipelineInfo.pDynamicState = &dynamic;
+    pipelineInfo.layout = record.layout;
+
+    if (vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &record.pipeline) !=
+        VK_SUCCESS) {
+        vkDestroyPipelineLayout(m_device, record.layout, nullptr);
+        return makeError(ErrorCode::InvalidArgument, "could not create the mesh pipeline");
     }
     setDebugName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(record.pipeline), desc.debugName);
     return m_pipelines.add(record);

@@ -52,6 +52,7 @@ public:
     void clearBuffer(BufferHandle, u32) override {}
     void drawIndexedIndirect(BufferHandle, usize, u32, u32) override {}
     void drawIndexedIndirectCount(BufferHandle, usize, BufferHandle, usize, u32, u32) override {}
+    void drawMeshTasks(u32, u32, u32) override {}
     void bindComputePipeline(PipelineHandle) override {}
     void dispatch(u32, u32, u32) override {}
     void dispatchIndirect(BufferHandle, usize) override {}
