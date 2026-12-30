@@ -5,6 +5,10 @@
 
 #include <volk.h>
 
+#if defined(VK_USE_PLATFORM_ANDROID_KHR)
+#include <android/native_window.h>
+#endif
+
 namespace spes::rhi::vulkan {
 
 Result<VkSurfaceKHR> createPlatformSurface(VkInstance instance, const NativeWindow& window) {
@@ -48,6 +52,19 @@ Result<VkSurfaceKHR> createPlatformSurface(VkInstance instance, const NativeWind
         info.display = static_cast<wl_display*>(window.display);
         info.surface = static_cast<wl_surface*>(window.window);
         result = vkCreateWaylandSurfaceKHR(instance, &info, nullptr, &surface);
+#endif
+        break;
+    }
+    case NativeWindowKind::Android: {
+#if defined(VK_USE_PLATFORM_ANDROID_KHR)
+        if (window.window == nullptr) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "the Android native window (ANativeWindow*) is missing");
+        }
+        VkAndroidSurfaceCreateInfoKHR info{};
+        info.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
+        info.window = static_cast<ANativeWindow*>(window.window);
+        result = vkCreateAndroidSurfaceKHR(instance, &info, nullptr, &surface);
 #endif
         break;
     }

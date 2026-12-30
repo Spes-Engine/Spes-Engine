@@ -13,6 +13,7 @@
 #include "spes/core/log.h"
 #include "spes/core/memory.h"
 #include "spes/core/memory_resource.h"
+#include "spes/core/platform.h"
 
 namespace spes {
 
@@ -217,6 +218,64 @@ Result<std::string> executableDirectory() {
         result.pop_back();
     }
     return result;
+}
+
+Result<std::string> writableDataDirectory() {
+#if defined(SPES_PLATFORM_ANDROID)
+    const char* path = SDL_GetAndroidInternalStoragePath();
+    if (path == nullptr || path[0] == '\0') {
+        SPES_LOG_ERROR("filesystem", "SDL_GetAndroidInternalStoragePath failed: %s", SDL_GetError());
+        return ioError("failed to determine the Android internal storage path");
+    }
+    return std::string(path);
+#else
+    return executableDirectory();
+#endif
+}
+
+Result<std::vector<u8>> readAssetBytes(std::string_view path) {
+    if (path.empty()) {
+        return makeError(ErrorCode::InvalidArgument, "asset path is empty");
+    }
+
+    std::vector<std::string> candidates;
+#if defined(SPES_PLATFORM_ANDROID)
+    // SDL_IOFromFile falls back to the app's APK assets directory on Android.
+    candidates.emplace_back(path);
+#else
+    const fs::path nativePath = pathFromUtf8(path);
+    if (!nativePath.is_absolute()) {
+        if (const Result<std::string> exeDir = executableDirectory()) {
+            candidates.push_back(exeDir.value() + "/assets/" + std::string(path));
+            candidates.push_back(exeDir.value() + "/" + std::string(path));
+        }
+        if (const Result<std::string> cwd = currentDirectory()) {
+            candidates.push_back(cwd.value() + "/assets/" + std::string(path));
+            candidates.push_back(cwd.value() + "/" + std::string(path));
+        }
+    }
+    candidates.emplace_back(path);
+#endif
+
+    for (const std::string& candidate : candidates) {
+        SDL_IOStream* io = SDL_IOFromFile(candidate.c_str(), "rb");
+        if (io == nullptr) {
+            continue;
+        }
+        const Sint64 size = SDL_GetIOSize(io);
+        if (size < 0) {
+            SDL_CloseIO(io);
+            return ioError("failed to determine the asset size");
+        }
+        std::vector<u8> data(static_cast<usize>(size));
+        const size_t read = data.empty() ? 0 : SDL_ReadIO(io, data.data(), data.size());
+        const bool closed = SDL_CloseIO(io);
+        if (read != data.size() || !closed) {
+            return ioError("failed to read the asset contents");
+        }
+        return data;
+    }
+    return notFoundError();
 }
 
 Result<void> renameFile(std::string_view source, std::string_view destination) {

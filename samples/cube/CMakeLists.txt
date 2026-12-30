@@ -2,6 +2,31 @@ spes_compile_slang(spes_sample_cube_shaders
     SOURCES shaders/mesh.slang shaders/mesh_instanced.slang
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 
+if(ANDROID)
+    # The Gradle project builds this shared library and packages the compiled SPIR-V shaders
+    # into the APK assets directory before merging assets.
+    add_library(spes_cube SHARED main.cpp)
+    target_link_libraries(spes_cube PRIVATE
+        spes::core spes::math spes::platform spes::rhi_vulkan spes::render)
+    add_dependencies(spes_cube spes_sample_cube_shaders spes_render_shaders)
+    spes_apply_engine_options(spes_cube)
+    set_target_properties(spes_cube PROPERTIES FOLDER "samples")
+
+    if(SPES_ANDROID_ASSETS_DIR)
+        add_custom_command(TARGET spes_cube POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${SPES_ANDROID_ASSETS_DIR}/shaders"
+            COMMAND "${CMAKE_COMMAND}" -E copy
+                "${CMAKE_CURRENT_BINARY_DIR}/shaders/mesh_instanced.spv"
+                "${SPES_ANDROID_ASSETS_DIR}/shaders/mesh_instanced.spv"
+            COMMAND "${CMAKE_COMMAND}" -E copy
+                "${SPES_RENDER_SHADER_DIR}/cull.spv"
+                "${SPES_ANDROID_ASSETS_DIR}/shaders/cull.spv"
+            COMMENT "Packaging cube sample shaders into Android assets"
+            VERBATIM)
+    endif()
+    return()
+endif()
+
 add_executable(spes_sample_cube main.cpp)
 target_link_libraries(spes_sample_cube PRIVATE spes::core spes::math spes::platform spes::rhi_vulkan spes::render)
 add_dependencies(spes_sample_cube spes_sample_cube_shaders)

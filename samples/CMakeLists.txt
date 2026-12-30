@@ -3,7 +3,11 @@
 option(SPES_BUILD_SAMPLES "Build the sample programs" ON)
 
 if(SPES_BUILD_SAMPLES)
-    if(SPES_SLANGC_EXECUTABLE)
+    if(ANDROID)
+        # Android packages the cube sample as a shared library (libspes_cube.so) with its
+        # compiled SPIR-V shaders in the APK assets. See platforms/android/.
+        add_subdirectory(cube)
+    elseif(SPES_SLANGC_EXECUTABLE)
         add_subdirectory(triangle)
         add_subdirectory(cube)
         add_subdirectory(model)

@@ -15,7 +15,28 @@ Layering (enforced by `tools/check_layering.py`): `platform` may depend on `core
 - Create windows with `createWindow(WindowConfig)`; windows are move-only RAII objects.
 - Per frame: drain `pollEvent()` into an `InputState` with `processEvent()`, read held/edge state and mouse delta/wheel, then call `endFrame()`. Plain `InputState` logic is testable without a display because events are plain data.
 - `keyRepeat` events never create new press edges. `quitRequested()` is sticky; `windowCloseRequested()` is a per-frame edge.
-- Not yet in v1: text input, gamepad (SDL_JOYSTICK/SDL_HIDAPI are built OFF — enable in `engine/platform/CMakeLists.txt` when needed), and native window handles for the RHI (Phase B will expose what Vulkan surface creation needs).
+- Not yet in v1: text input and gamepad (SDL_JOYSTICK/SDL_HIDAPI are built OFF — enable in `engine/platform/CMakeLists.txt` when needed).
+
+### Touch input and Android lifecycle
+
+`EventType` also carries mobile events: `Paused`, `Resumed`, `SurfaceCreated`, `SurfaceDestroyed`,
+`LowMemory`, and touch events `TouchDown`, `TouchUp`, `TouchMoved`, `TouchCanceled`. Touch events have an
+`i64 touchId` identifying the finger and normalized `touchX`/`touchY` in `[0, 1]`. `InputState::activeTouches()`
+lists the currently pressed fingers; `paused()` and `surfaceAvailable()` track the lifecycle (both default
+to a running app with a surface, so desktop code need not handle lifecycle events).
+
+For mouse-driven camera code, `InputState` maps the **first finger pressed** to left mouse button/mouse
+motion using `setViewport(width, height)` (default 1280×720) to convert normalized coordinates to pixels.
+Additional fingers are tracked in `activeTouches()` without disturbing the mouse pointer. When the primary
+finger lifts or is cancelled, the next press becomes primary. Touch controls for the fly camera (virtual
+sticks, on-screen tap to move) are out of scope for v0.14.0; the Android cube sample uses a fixed orbit
+camera.
+
+Android lifecycle events map to SDL3 as follows: `SDL_EVENT_WILL_ENTER_BACKGROUND` → `Paused`,
+`SDL_EVENT_DID_ENTER_FOREGROUND` → `Resumed`, `SDL_EVENT_WINDOW_SHOWN` → `SurfaceCreated`,
+`SDL_EVENT_WINDOW_HIDDEN` → `SurfaceDestroyed`, `SDL_EVENT_LOW_MEMORY` → `LowMemory`. On Android the
+`ANativeWindow` is replaced when the surface is destroyed, so the application must destroy and recreate
+the swapchain (not merely resize it) on `SurfaceDestroyed` / `SurfaceCreated`. See `samples/cube/main.cpp`.
 
 ### Pixel size and native handles
 
@@ -23,7 +44,8 @@ Layering (enforced by `tools/check_layering.py`): `platform` may depend on `core
 pixels, which differs on high-DPI displays. Use the pixel size for swapchains and render targets.
 
 `Window::nativeHandle()` returns the operating system's own handles (`NativeWindowHandle`: Win32 `HWND`
-and `HINSTANCE`, X11 `Display*` and window id, or Wayland `wl_display*` and `wl_surface*`), which a graphics
+and `HINSTANCE`, X11 `Display*` and window id, Wayland `wl_display*` and `wl_surface*`, or Android
+`ANativeWindow*`), which a graphics
 API needs to create a surface. The type is `Unknown` where no native handle exists (for example SDL's dummy
 video driver). The RHI deliberately does not depend on the platform layer, so the application converts
 `NativeWindowHandle` to `rhi::NativeWindow` (see `samples/triangle/main.cpp`).
@@ -33,6 +55,12 @@ video driver). The RHI deliberately does not depend on the platform layer, so th
 - All paths are UTF-8 on every platform, including Windows (the implementation converts; do not pass locale-encoded paths).
 - `readFileBytes(path, outBuffer)` fills a caller-owned `std::pmr::vector<u8>` — construct it with an `AllocatorResource` to allocate through an engine `Allocator`. (Returning the buffer by value would dangle: the resource wrapper would die at the end of the call.) `readFileText()` is the convenience form for text/tools.
 - Writes create missing parent directories. Reads of missing files fail with `ErrorCode::NotFound`, distinct from other IO errors.
+- `writableDataDirectory()` returns SDL's Android internal storage path on Android and the executable
+  directory on desktop; use it for save data instead of `currentDirectory()`.
+- `readAssetBytes(path)` reads a file bundled with the application. On Android it reads from the APK's
+  `assets/` through `SDL_IOFromFile()`; on desktop it searches `<executable>/assets`, `<executable>`,
+  `<cwd>/assets`, `<cwd>`, then the path as-is. This is how the Android cube sample loads its SPIR-V
+  shaders from `assets/shaders/`.
 
 ## Headless testing
 
@@ -43,7 +71,9 @@ CI has no display. SDL's dummy video driver is used for the platform tests (`SDL
 SDL3 is **fetched at configure time**, not vendored: an exact release tarball verified by SHA-256 hash (`engine/platform/CMakeLists.txt`). Consequences:
 
 - Configuring requires network access on first build (the tarball is cached under the build directory afterwards).
-- SDL is built static and trimmed (audio/render/gamepad/etc. OFF) to keep builds fast; the link needs no deployed DLL.
+- SDL is built static and trimmed (audio/render/gamepad/etc. OFF) on desktop to keep builds fast; the link
+  needs no deployed DLL. On Android SDL3 is built **shared** (`libSDL3.so`) because `SDLActivity` loads it
+  through `System.loadLibrary()` before starting `SDL_main`.
 
 To update SDL3: download the new `SDL3-<version>.tar.gz` from <https://github.com/libsdl-org/SDL/releases>, update `SDL3_VERSION` and `SDL3_HASH` in `engine/platform/CMakeLists.txt`, and adjust this file. License: zlib (see `third_party/README.md`).
 

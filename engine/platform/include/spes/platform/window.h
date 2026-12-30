@@ -19,8 +19,9 @@ struct WindowId {
 //   Win32:   display = HINSTANCE, window = HWND
 //   X11:     display = Display*,  x11Window = the X11 Window id
 //   Wayland: display = wl_display*, window = wl_surface*
+//   Android: window = ANativeWindow*
 // `type` is Unknown when the window has no native handle (for example with SDL's dummy video driver).
-enum class NativeWindowType : u8 { Unknown, Win32, X11, Wayland };
+enum class NativeWindowType : u8 { Unknown, Win32, X11, Wayland, Android };
 
 struct NativeWindowHandle {
     NativeWindowType type = NativeWindowType::Unknown;
@@ -28,6 +29,21 @@ struct NativeWindowHandle {
     void* window = nullptr;
     u64 x11Window = 0;
 };
+
+// The native window property values read from the window-system backend. Plain data so that the
+// resolution logic can be unit-tested on desktop without including any platform headers.
+struct NativeWindowProperties {
+    void* androidWindow = nullptr;
+    void* win32Hwnd = nullptr;
+    void* win32Instance = nullptr;
+    void* waylandSurface = nullptr;
+    void* waylandDisplay = nullptr;
+    void* x11Display = nullptr;
+    u64 x11Window = 0;
+};
+
+// Resolves the native handle from a property set, in backend priority order (Android first).
+NativeWindowHandle nativeHandleFromProperties(const NativeWindowProperties& properties);
 
 struct WindowConfig {
     const char* title = "Spes Engine";

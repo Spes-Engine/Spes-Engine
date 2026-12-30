@@ -233,8 +233,16 @@ produces a SPIR-V entry named `"main"` (regardless of the Slang function name â€
   are logged and counted (`Device::diagnosticErrorCount()`); the tests assert the count stays zero.
 - `submit()` runs a list and waits for it, which suits offscreen work and tests. Interactive rendering uses
   the asynchronous frame loop above.
-- Window surfaces: Win32, X11 (Xlib), and Wayland are supported. Platform headers are only included by
-  `src/vulkan_surface.cpp` because they define macros (`None`, `Always`, ...) that clash with RHI names.
+- Window surfaces: Win32, X11 (Xlib), Wayland, and Android (`VK_KHR_android_surface` with
+  `ANativeWindow*`) are supported. The application maps `NativeWindowType::Android` to
+  `NativeWindowKind::Android` with `window = ANativeWindow*` (see `samples/cube/main.cpp`).
+  `VK_KHR_android_surface` is enabled at instance creation when the loader exposes it on Android.
+  Platform headers are only included by `src/vulkan_surface.cpp` because they define macros
+  (`None`, `Always`, ...) that clash with RHI names.
+- On Android the swapchain prefers the same sRGB 8-bit formats (`BGRA8Srgb`, `RGBA8Srgb`, ...), which
+  covers the formats typically exposed by Android surfaces. When the surface is destroyed and recreated,
+  destroy the old swapchain (and its `VkSurfaceKHR`) and create a new one â€” `resizeSwapchain()` cannot
+  replace a lost `ANativeWindow`.
 
 ## Testing without a GPU
 

@@ -6,7 +6,7 @@ Every dependency must be permissively licensed and pinned to an exact version
 | Dependency | How | Version | License |
 |---|---|---|---|
 | doctest | Vendored in `doctest/` (single header used by unit tests) | see `doctest/doctest.h` header | MIT |
-| SDL3 | Fetched at configure time by `engine/platform/CMakeLists.txt` (exact tarball URL + `SHA256=` hash, built static) | 3.4.22 (pinned in the platform CMake file; update there) | zlib |
+| SDL3 | Fetched at configure time by `engine/platform/CMakeLists.txt` (exact tarball URL + `SHA256=` hash, static on desktop / shared on Android) | 3.4.22 (pinned in the platform CMake file; update there) | zlib |
 | Vulkan-Headers | Fetched at configure time by `engine/rhi_vulkan/CMakeLists.txt` (exact tarball URL + `SHA256=` hash) | `vulkan-sdk-1.4.370.0` | Apache-2.0 / MIT (per upstream) |
 | volk | Fetched at configure time by `engine/rhi_vulkan/CMakeLists.txt` (exact tarball URL + `SHA256=` hash) | 1.4.350 | MIT |
 | Vulkan Memory Allocator | Fetched at configure time by `engine/rhi_vulkan/CMakeLists.txt` (exact tarball URL + `SHA256=` hash; our `src/vma_impl.cpp` compiles it) | v3.5.0 | MIT |
@@ -18,6 +18,20 @@ Every dependency must be permissively licensed and pinned to an exact version
 SDL3 is not committed to this repository; CMake downloads and hash-verifies
 `SDL3-3.4.22.tar.gz` on first configure. Its license text ships inside that
 tarball (`SDL3-3.4.22/LICENSE.txt`).
+
+### SDL3 Android activity and build toolchain
+
+`platforms/android/app/src/main/java/org/libsdl/app/` contains the Java activity and JNI support classes
+taken verbatim from the pinned SDL3 3.4.22 release (`SDL3-3.4.22.tar.gz`, `android-project/app/src/main/java`,
+SHA-256 `60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427`, zlib license). The Gradle
+wrapper (`platforms/android/gradle/`, `gradlew`, `gradlew.bat`) and launcher icons under
+`platforms/android/app/src/main/res/` likewise come from that archive (Gradle 8.12, AGP 8.9.1).
+`platforms/android/app/src/main/java/com/spesengine/cube/MainActivity.java` is ours: it subclasses
+`SDLActivity` and loads `libSDL3.so` and `libspes_cube.so`.
+
+Android SDK/NDK are toolchain requirements, not engine dependencies. Pinned versions (also recorded in
+`docs/android.md` and `.github/workflows/ci.yml`): Android NDK `28.2.13676358`, Android SDK platform 35,
+build-tools `35.0.0`, CMake `3.31.5`, Gradle 8.12.
 
 Vulkan-Headers and volk are also fetched (not vendored) and hash-verified at
 configure time; see `engine/rhi_vulkan/CMakeLists.txt` for pinned versions and

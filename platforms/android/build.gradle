@@ -1,0 +1,24 @@
+// Gradle build for the Spes Engine Android cube sample.
+// SDL3's Android activity sources under app/src/main/java/org/libsdl/app/ are taken from the
+// pinned SDL3 3.4.22 release (see third_party/README.md for the tarball SHA-256).
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.9.1'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}

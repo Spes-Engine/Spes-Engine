@@ -13,15 +13,16 @@ extern "C" {
 
 #define SPES_GAMEPLAY_ABI_VERSION 1u
 
-typedef struct SpesVec3 {
+// This ABI header must remain valid C, so these cannot be converted to C++ `using` aliases.
+typedef struct SpesVec3 {  // NOLINT(modernize-use-using)
     float x, y, z;
 } SpesVec3;
 
-typedef struct SpesQuat {
+typedef struct SpesQuat {  // NOLINT(modernize-use-using)
     float x, y, z, w;
 } SpesQuat;
 
-typedef struct SpesTransform {
+typedef struct SpesTransform {  // NOLINT(modernize-use-using)
     SpesVec3 position;
     SpesQuat rotation;
     SpesVec3 scale;
@@ -30,13 +31,13 @@ typedef struct SpesTransform {
 #define SPES_FIELD_FLOAT 0u
 #define SPES_FIELD_UINT32 1u
 
-typedef struct SpesFieldDesc {
+typedef struct SpesFieldDesc {  // NOLINT(modernize-use-using)
     const char* name;
     uint32_t type;  // SPES_FIELD_FLOAT or SPES_FIELD_UINT32
     uint16_t offset;
 } SpesFieldDesc;
 
-typedef struct SpesComponentDesc {
+typedef struct SpesComponentDesc {  // NOLINT(modernize-use-using)
     const char* name;
     uint32_t version;
     uint32_t sizeBytes;
@@ -49,7 +50,7 @@ typedef struct SpesComponentDesc {
 // call in this table. All functions return 1 on success, 0 on failure (unknown component, invalid
 // entity, size mismatch). Component storage is owned by the host, so gameplay must never keep
 // pointers to it across callbacks or reloads.
-typedef struct SpesHostApi {
+typedef struct SpesHostApi {  // NOLINT(modernize-use-using)
     int (*registerComponent)(void* world, const SpesComponentDesc* desc);
     uint32_t (*entityCount)(void* world);
     uint32_t (*entityIndex)(void* world, uint32_t i);  // i-th live entity's index

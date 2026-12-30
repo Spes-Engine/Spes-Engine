@@ -297,7 +297,8 @@ static_assert(sizeof(DrawIndexedIndirectCommand) == 20, "unexpected indirect com
 //   Win32:   display = HINSTANCE, window = HWND
 //   X11:     display = Display*,  x11Window = the X11 Window id
 //   Wayland: display = wl_display*, window = wl_surface*
-enum class NativeWindowKind : u8 { Unknown, Win32, X11, Wayland };
+//   Android: window = ANativeWindow*
+enum class NativeWindowKind : u8 { Unknown, Win32, X11, Wayland, Android };
 
 struct NativeWindow {
     NativeWindowKind kind = NativeWindowKind::Unknown;

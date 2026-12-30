@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application'
+}
+
+// platforms/android -> platforms -> repository root.
+def spesRoot = rootDir.parentFile.parentFile.absolutePath.replace('\\', '/')
+def assetsDir = file('src/main/assets').absolutePath.replace('\\', '/')
+
+android {
+    namespace = "com.spesengine.cube"
+    compileSdkVersion 35
+    ndkVersion = "28.2.13676358"
+
+    defaultConfig {
+        minSdkVersion 29  // Android 10: first API level with the Vulkan features the engine needs
+        targetSdkVersion 35
+        versionCode 1
+        versionName "0.14.0"
+
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_PLATFORM=android-29",
+                          "-DANDROID_STL=c++_static",
+                          "-DSPES_ROOT_DIR=${spesRoot}",
+                          "-DSPES_ANDROID_ASSETS_DIR=${assetsDir}",
+                          "-DSPES_REQUIRE_SLANG=ON",
+                          "-DSPES_BUILD_TESTS=OFF",
+                          "-DSPES_BUILD_TOOLS=OFF",
+                          "-DSPES_WARNINGS_AS_ERRORS=ON"
+                abiFilters 'arm64-v8a'
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.31.5'
+        }
+    }
+
+    lint {
+        abortOnError = false
+    }
+}
+
+// Build the native library (which copies the compiled SPIR-V shaders into assets/) before
+// Gradle merges assets, so the shaders are packaged into the APK.
+tasks.configureEach { task ->
+    def match = task.name =~ /^merge(\w+)Assets$/
+    if (match.matches()) {
+        task.dependsOn(tasks.matching { it.name == "externalNativeBuild${match.group(1)}" })
+    }
+}

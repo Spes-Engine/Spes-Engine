@@ -79,30 +79,48 @@ i32 Window::pixelHeight() const {
     return height;
 }
 
-NativeWindowHandle Window::nativeHandle() const {
+NativeWindowHandle nativeHandleFromProperties(const NativeWindowProperties& properties) {
     NativeWindowHandle result;
+    if (properties.androidWindow != nullptr) {
+        result.type = NativeWindowType::Android;
+        result.window = properties.androidWindow;
+    } else if (properties.win32Hwnd != nullptr) {
+        result.type = NativeWindowType::Win32;
+        result.window = properties.win32Hwnd;
+        result.display = properties.win32Instance;
+    } else if (properties.waylandSurface != nullptr) {
+        result.type = NativeWindowType::Wayland;
+        result.window = properties.waylandSurface;
+        result.display = properties.waylandDisplay;
+    } else if (properties.x11Window != 0) {
+        result.type = NativeWindowType::X11;
+        result.x11Window = properties.x11Window;
+        result.display = properties.x11Display;
+    }
+    return result;
+}
+
+NativeWindowHandle Window::nativeHandle() const {
     if (m_impl == nullptr || m_impl->handle == nullptr) {
-        return result;
+        return NativeWindowHandle{};
     }
 
     // SDL exposes each platform's handles as window properties; whichever are present identify the backend.
     const SDL_PropertiesID properties = SDL_GetWindowProperties(m_impl->handle);
-    if (void* hwnd = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)) {
-        result.type = NativeWindowType::Win32;
-        result.window = hwnd;
-        result.display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, nullptr);
-    } else if (void* surface =
-                   SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr)) {
-        result.type = NativeWindowType::Wayland;
-        result.window = surface;
-        result.display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
-    } else if (const i64 x11Window = SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
-               x11Window != 0) {
-        result.type = NativeWindowType::X11;
-        result.x11Window = static_cast<u64>(x11Window);
-        result.display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
-    }
-    return result;
+    NativeWindowProperties values;
+    values.androidWindow =
+        SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+    values.win32Hwnd = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+    values.win32Instance =
+        SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, nullptr);
+    values.waylandSurface =
+        SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
+    values.waylandDisplay =
+        SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
+    values.x11Display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
+    values.x11Window =
+        static_cast<u64>(SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+    return nativeHandleFromProperties(values);
 }
 
 const char* Window::title() const {

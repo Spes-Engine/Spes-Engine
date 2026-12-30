@@ -4,7 +4,7 @@
 
 **Spes Engine** is an open-source, cross-platform game engine focused on realistic real-time graphics, fast iteration, and freedom for developers to choose their own language and workflow.
 
-**Status: pre-alpha foundation (v0.11.3).** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, the render graph, the glTF importer and content-addressed asset database exist and are tested on Windows and Linux; `samples/cube` renders a lit, textured cube with depth testing and a fly camera, `samples/model` renders an imported glTF model, and `samples/pbr` renders PBR materials under image-based lighting with cascaded sun shadows, bloom, HDR tonemapping and FXAA. This document describes where the project is headed and the decisions already made.
+**Status: pre-alpha foundation (v0.14.0).** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, the render graph, the glTF importer and content-addressed asset database exist and are tested on Windows and Linux; Android builds through the Vulkan backend and SDL3, with the cube sample packaged as an APK in CI (on-device behavior untested unless the owner tested it). `samples/cube` renders a lit, textured cube with depth testing and a fly camera (fixed orbit camera on Android), `samples/model` renders an imported glTF model, and `samples/pbr` renders PBR materials under image-based lighting with cascaded sun shadows, bloom, HDR tonemapping and FXAA. This document describes where the project is headed and the decisions already made.
 
 ---
 
@@ -195,11 +195,21 @@ cmake/
 **CI path coverage:** GitHub Actions runs on `ubuntu-24.04` with lavapipe (`mesa-vulkan-drivers`) and `SPES_REQUIRE_GPU=1` (never `SPES_REQUIRE_MESH`). CI therefore **always exercises the compute fallback path** (fallback rendering, GPU-vs-CPU cull count equivalence, `Auto` resolving to fallback, `--meshlets=auto` smoke tests, zero validation errors). The mesh shader path runs in CI only when the runner's lavapipe exposes `VK_EXT_mesh_shader` with `taskShader` and `meshShader`; otherwise mesh-path checks skip with a logged reason (`SPES_REQUIRE_MESH=1` turns that skip into a failure locally). On the development machine both paths were exercised with zero validation errors on an NVIDIA GeForce RTX 4060 and on a mesh-shader-capable lavapipe build.
 
 #### 0.14.0: Android
-- [ ] Android surface creation (`ANativeWindow`) in the Vulkan backend
-- [ ] SDL3 Android integration and an Android sample project (Gradle, NDK)
-- [ ] Platform layer hardened for touch input, lifecycle (pause and resume), and window size changes
-- [ ] CI builds the Android sample
+- [x] Android surface creation (`ANativeWindow`) in the Vulkan backend
+- [x] SDL3 Android integration and an Android sample project (Gradle, NDK)
+- [x] Platform layer hardened for touch input, lifecycle (pause and resume), and window size changes
+- [x] CI builds the Android sample
 - [ ] Not verified on device unless the owner tests it
+
+**Release 0.14.0 notes:** Android requires Vulkan 1.3 (dynamic rendering, synchronization2), API 29+,
+and the `arm64-v8a` ABI. SDL3 provides the activity and event loop; `libSDL3.so` and `libspes_cube.so`
+are built with the pinned NDK (`28.2.13676358`) and packaged by Gradle under `platforms/android/`.
+The platform layer adds lifecycle events (`Paused`, `Resumed`, `SurfaceCreated`, `SurfaceDestroyed`,
+`LowMemory`), touch events with normalized coordinates and primary-finger-to-mouse mapping, APK asset
+reading (`readAssetBytes`) and app-private writable storage (`writableDataDirectory`). The cube sample
+uses a fixed orbit camera on Android and recreates its swapchain when the `ANativeWindow` is replaced.
+See `docs/android.md`. CI builds the debug APK and uploads it as an artifact; **on-device behavior is
+untested by the test machines** unless the owner confirms otherwise.
 
 #### 0.15.0: macOS and Metal
 - [ ] Metal backend implementing the RHI (MoltenVK is not used)
@@ -292,6 +302,8 @@ by default; use `--scene=<path>`, `--gameplay=<path>` and `--frames=N` (determin
 by CTest). See `docs/editor.md`, `docs/ecs.md` and `docs/hot-reload.md`.
 
 The graphics tests need a Vulkan 1.3 device. Without one they skip themselves, and setting `SPES_REQUIRE_GPU=1` turns a missing device into a failure. On Linux machines without a GPU, a software driver works: `sudo apt install mesa-vulkan-drivers libvulkan1 vulkan-validationlayers` (CI does exactly this).
+
+To build the Android debug APK (Gradle + pinned NDK, `arm64-v8a`, Vulkan 1.3 device required), see `docs/android.md`.
 
 ## Contributing
 

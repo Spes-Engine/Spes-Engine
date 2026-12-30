@@ -59,6 +59,15 @@ Result<std::string> currentDirectory();
 // The directory containing the running executable (no trailing separator).
 Result<std::string> executableDirectory();
 
+// Writable application-private directory: SDL's internal storage path on Android, and the
+// executable directory on desktop. Use this instead of currentDirectory() for save data.
+Result<std::string> writableDataDirectory();
+
+// Reads a file bundled with the application. On Android this opens the APK's assets through
+// SDL_IOFromFile(); on desktop it searches `<executable>/assets`, `<executable>`,
+// `<cwd>/assets`, `<cwd>`, and finally the given path as-is. Returns NotFound when absent.
+Result<std::vector<u8>> readAssetBytes(std::string_view path);
+
 // Renames/moves a path atomically when source and destination are on the same filesystem.
 // Replaces an existing destination file where the platform allows it.
 Result<void> renameFile(std::string_view source, std::string_view destination);

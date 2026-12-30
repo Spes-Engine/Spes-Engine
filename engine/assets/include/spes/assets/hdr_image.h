@@ -2,6 +2,7 @@
 
 #include <memory_resource>
 #include <string_view>
+#include <vector>
 
 #include "spes/core/result.h"
 #include "spes/core/types.h"

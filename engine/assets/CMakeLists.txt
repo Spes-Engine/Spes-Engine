@@ -26,5 +26,7 @@ spes_add_module_tests(assets
         tests/test_assets.cpp
         tests/test_gltf_importer.cpp)
 
-target_compile_definitions(spes_assets_tests PRIVATE
-    "SPES_TEST_DATA_DIR=\"${CMAKE_SOURCE_DIR}/tests/data\"")
+if(TARGET spes_assets_tests)
+    target_compile_definitions(spes_assets_tests PRIVATE
+        "SPES_TEST_DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/../../tests/data\"")
+endif()

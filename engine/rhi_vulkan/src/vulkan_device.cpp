@@ -3,6 +3,7 @@
 #include <cstring>
 #include <memory_resource>
 
+#include "spes/core/platform.h"
 #include "vulkan_internal.h"
 
 namespace spes::rhi {
@@ -298,14 +299,20 @@ Result<void> VulkanDevice::initialize(const VulkanDeviceDesc& desc) {
     }
     m_debugUtils = useValidation;
 
-    const char* enabledExtensions[8];
+    const char* enabledExtensions[12];
     u32 enabledExtensionCount = 0;
     if (useValidation) {
         enabledExtensions[enabledExtensionCount++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
     }
     if (containsName(availableExtensions, "VK_KHR_surface")) {
-        const char* const platformSurfaceExtensions[] = {"VK_KHR_win32_surface", "VK_KHR_xlib_surface",
-                                                         "VK_KHR_wayland_surface"};
+        const char* platformSurfaceExtensions[] = {
+            "VK_KHR_win32_surface",
+            "VK_KHR_xlib_surface",
+            "VK_KHR_wayland_surface",
+#if defined(SPES_PLATFORM_ANDROID)
+            "VK_KHR_android_surface",
+#endif
+        };
         u32 platformCount = 0;
         for (const char* name : platformSurfaceExtensions) {
             if (containsName(availableExtensions, name)) {

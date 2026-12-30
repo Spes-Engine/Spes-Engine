@@ -9,7 +9,8 @@
 //   --dump-graph   print the render graph's debug description for the first frame
 //
 // Controls (when --frames is not set): WASD to move, hold right mouse button and drag to look,
-// Shift to sprint, 'G' toggles GPU frustum culling, Esc to quit.
+// Shift to sprint, 'G' toggles GPU frustum culling, Esc to quit. On Android the sample uses a
+// fixed orbit camera and loads its SPIR-V shaders from the APK assets.
 //
 // Exit codes: 0 success, 1 failure, 77 skipped (no window system or no Vulkan device; set
 // SPES_REQUIRE_GPU=1 to make that a failure).
@@ -28,8 +29,15 @@
 
 #include "spes/core/log.h"
 #include "spes/core/memory_resource.h"
+#include "spes/core/platform.h"
+#include "spes/platform/filesystem.h"
 #include "spes/platform/input.h"
 #include "spes/platform/platform.h"
+
+#if defined(SPES_PLATFORM_ANDROID)
+// Renames main() to SDL_main(), which is called by SDLActivity on Android.
+#include <SDL3/SDL_main.h>
+#endif
 #include "spes/platform/timing.h"
 #include "spes/platform/window.h"
 #include "spes/render/camera.h"
@@ -93,6 +101,9 @@ rhi::NativeWindow toRhiWindow(const NativeWindowHandle& handle) {
     case NativeWindowType::Wayland:
         window.kind = rhi::NativeWindowKind::Wayland;
         break;
+    case NativeWindowType::Android:
+        window.kind = rhi::NativeWindowKind::Android;
+        break;
     case NativeWindowType::Unknown:
         break;
     }
@@ -102,6 +113,7 @@ rhi::NativeWindow toRhiWindow(const NativeWindowHandle& handle) {
     return window;
 }
 
+#if !defined(SPES_PLATFORM_ANDROID)
 bool loadSpirv(const std::string& path, std::vector<u32>& code) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file.good()) {
@@ -116,6 +128,24 @@ bool loadSpirv(const std::string& path, std::vector<u32>& code) {
     file.read(reinterpret_cast<char*>(code.data()), size);
     return file.good();
 }
+#endif
+
+#if defined(SPES_PLATFORM_ANDROID)
+bool loadAssetSpirv(const char* path, std::vector<u32>& code) {
+    const Result<std::vector<u8>> bytes = readAssetBytes(path);
+    if (!bytes) {
+        SPES_LOG_ERROR("sample", "cannot read the asset %s: %s", path, bytes.error().message);
+        return false;
+    }
+    const std::vector<u8>& data = bytes.value();
+    if (data.empty() || data.size() % sizeof(u32) != 0) {
+        return false;
+    }
+    code.resize(data.size() / sizeof(u32));
+    std::memcpy(code.data(), data.data(), data.size());
+    return true;
+}
+#endif
 
 }  // namespace
 
@@ -180,17 +210,47 @@ int main(int argc, char** argv) {
             shutdownPlatform();
             return unavailableExit;
         }
-        const rhi::SwapchainHandle swapchain = swapchainResult.value();
+        rhi::SwapchainHandle swapchain = swapchainResult.value();
         const rhi::SwapchainInfo swapchainInfo = device.swapchainInfo(swapchain);
+
+#if defined(SPES_PLATFORM_ANDROID)
+        // On Android, surfaceDestroyed/surfaceCreated replace the ANativeWindow, so the
+        // VkSurfaceKHR and swapchain must be destroyed and recreated (not just resized).
+        auto recreateSwapchain = [&]() -> bool {
+            const u32 width = static_cast<u32>(window.pixelWidth());
+            const u32 height = static_cast<u32>(window.pixelHeight());
+            if (width == 0 || height == 0) {
+                return false;
+            }
+            rhi::SwapchainDesc desc;
+            desc.window = toRhiWindow(window.nativeHandle());
+            desc.width = width;
+            desc.height = height;
+            desc.debugName = "cube_android";
+            const Result<rhi::SwapchainHandle> result = device.createSwapchain(desc);
+            if (!result) {
+                SPES_LOG_ERROR("sample", "cannot recreate the Android swapchain: %s", result.error().message);
+                return false;
+            }
+            swapchain = result.value();
+            return true;
+        };
+#endif
 
         AllocatorResource resource(defaultAllocator());
         std::vector<u32> code;
+        std::vector<u32> cullCode;
+#if defined(SPES_PLATFORM_ANDROID)
+        if (!loadAssetSpirv("shaders/mesh_instanced.spv", code) ||
+            !loadAssetSpirv("shaders/cull.spv", cullCode)) {
+            exitCode = 1;
+        }
+#else
         const std::string shaderPath = std::string(SPES_SAMPLE_SHADER_DIR) + "/mesh_instanced.spv";
         if (!loadSpirv(shaderPath, code)) {
             SPES_LOG_ERROR("sample", "cannot read the shader %s", shaderPath.c_str());
             exitCode = 1;
         }
-        std::vector<u32> cullCode;
 #ifdef SPES_RENDER_SHADER_DIR
         Result<std::vector<u32>> cullResultCode = render::readRenderSpirv("cull");
         if (!cullResultCode) {
@@ -202,6 +262,7 @@ int main(int argc, char** argv) {
 #else
         SPES_LOG_ERROR("sample", "render shaders were not compiled (no slangc)");
         exitCode = 1;
+#endif
 #endif
         rhi::ShaderHandle shader;
         rhi::PipelineHandle pipeline;
@@ -351,6 +412,7 @@ int main(int argc, char** argv) {
         render::Camera camera;
         camera.position = Vec3(0.0f, 1.5f, 4.0f);
         InputState input;
+        input.setViewport(window.pixelWidth(), window.pixelHeight());
         FrameTimer timer;
         u32 frame = 0;
         u32 presentFailures = 0;
@@ -358,6 +420,9 @@ int main(int argc, char** argv) {
         bool needsResize = false;
         bool resizedWindow = false;
         bool gpuCulling = true;
+#if defined(SPES_PLATFORM_ANDROID)
+        bool surfaceLost = false;
+#endif
 
         while (running) {
             Event event;
@@ -366,9 +431,36 @@ int main(int argc, char** argv) {
                     running = false;
                 } else if (event.type == EventType::WindowResized) {
                     needsResize = true;
+                    input.setViewport(event.windowWidth, event.windowHeight);
                 }
+#if defined(SPES_PLATFORM_ANDROID)
+                if (event.type == EventType::SurfaceDestroyed) {
+                    surfaceLost = true;
+                    if (swapchain.isValid()) {
+                        device.destroySwapchain(swapchain);
+                        swapchain = {};
+                    }
+                } else if (event.type == EventType::SurfaceCreated ||
+                           (event.type == EventType::Resumed && !swapchain.isValid())) {
+                    if (recreateSwapchain()) {
+                        surfaceLost = false;
+                        needsResize = true;
+                    } else {
+                        SPES_LOG_ERROR("sample", "cannot restore the Android surface");
+                        running = false;
+                        exitCode = 1;
+                    }
+                }
+#endif
                 input.processEvent(event);
             }
+#if defined(SPES_PLATFORM_ANDROID)
+            if (input.paused() || surfaceLost || !input.surfaceAvailable() || !swapchain.isValid()) {
+                sleepMilliseconds(10);
+                input.endFrame();
+                continue;
+            }
+#endif
             if (input.wasKeyPressed(KeyCode::G)) {
                 gpuCulling = !gpuCulling;
             }
@@ -410,11 +502,17 @@ int main(int argc, char** argv) {
 
             const f32 dt = static_cast<f32>(std::min(timer.tick(), 0.1));
             const f32 time = static_cast<f32>(frame) / 60.0f;
+#if defined(SPES_PLATFORM_ANDROID)
+            // Fixed orbit camera: touch controls for the fly camera are out of scope for v0.14.0.
+            (void)dt;
+            camera = sample::orbitCamera(time);
+#else
             if (maxFrames > 0) {
                 camera = sample::orbitCamera(time);
             } else {
                 sample::updateFlyCamera(camera, input, dt);
             }
+#endif
             input.endFrame();
 
             const Mat4 viewProj =
@@ -592,7 +690,9 @@ int main(int argc, char** argv) {
         device.destroyPipeline(pipeline);
         device.destroyShader(cullShader);
         device.destroyShader(shader);
-        device.destroySwapchain(swapchain);
+        if (swapchain.isValid()) {
+            device.destroySwapchain(swapchain);
+        }
 
         const u32 validationErrors = device.diagnosticErrorCount();
         SPES_LOG_INFO("sample", "rendered %u frames, %u present failures, %u validation errors", frame,

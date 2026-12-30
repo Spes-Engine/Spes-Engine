@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(SpesEngine
-    VERSION 0.13.0
+    VERSION 0.14.0
     DESCRIPTION "Spes Engine: an open-source, cross-platform game engine"
     LANGUAGES CXX)
 
@@ -22,9 +22,9 @@ option(SPES_FORCE_ASSERTS "Keep SPES_ASSERT enabled in non-Debug builds" OFF)
 set(SPES_SANITIZERS "" CACHE STRING "Comma-separated sanitizers, e.g. address,undefined or thread")
 
 # ThreadSanitizer suppressions for third-party GPU libraries (used by the GPU tests; see the file).
-set(SPES_TSAN_SUPPRESSIONS "${CMAKE_SOURCE_DIR}/tests/tsan.supp")
+set(SPES_TSAN_SUPPRESSIONS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tsan.supp")
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(SpesCompileOptions)
 include(SpesModule)
 include(SpesSlang)

@@ -36,11 +36,14 @@ add_library(spes_vulkan_headers INTERFACE)
 target_include_directories(spes_vulkan_headers SYSTEM INTERFACE "${spesvulkanheaders_SOURCE_DIR}/include")
 target_compile_definitions(spes_vulkan_headers INTERFACE VK_NO_PROTOTYPES)
 
-# Window-system surface support (swapchains). The matching platform headers (X11, Wayland, Windows) are
-# only ever included by src/vulkan_surface.cpp, because they define macros that clash with RHI names.
+# Window-system surface support (swapchains). The matching platform headers (X11, Wayland, Windows,
+# Android) are only ever included by src/vulkan_surface.cpp, because they define macros that clash
+# with RHI names.
 if(WIN32)
     set(SPES_VULKAN_PLATFORM_DEFINES VK_USE_PLATFORM_WIN32_KHR NOMINMAX WIN32_LEAN_AND_MEAN)
-elseif(UNIX AND NOT APPLE AND NOT ANDROID)
+elseif(ANDROID)
+    set(SPES_VULKAN_PLATFORM_DEFINES VK_USE_PLATFORM_ANDROID_KHR)
+elseif(UNIX AND NOT APPLE)
     set(SPES_VULKAN_PLATFORM_DEFINES VK_USE_PLATFORM_XLIB_KHR VK_USE_PLATFORM_WAYLAND_KHR)
 else()
     set(SPES_VULKAN_PLATFORM_DEFINES "")

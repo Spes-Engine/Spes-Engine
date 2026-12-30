@@ -1,9 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <cerrno>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <span>
 #include <string>
 #include <string_view>
@@ -186,11 +189,16 @@ struct DynamicComponentDesc {
 };
 
 inline bool parseFloat(std::string_view token, f32& out) {
-    f32 value = 0.0f;
-    const char* begin = token.data();
-    const char* end = begin + token.size();
-    const auto result = std::from_chars(begin, end, value);
-    if (result.ec != std::errc{} || result.ptr != end) {
+    if (token.empty()) {
+        return false;
+    }
+    // Floating-point std::from_chars is not available in every Android NDK libc++ version;
+    // strtof handles the same decimal syntax on a null-terminated copy.
+    const std::string text(token);
+    char* end = nullptr;
+    errno = 0;
+    const f32 value = std::strtof(text.c_str(), &end);
+    if (end != text.c_str() + text.size() || !std::isfinite(value) || errno == ERANGE) {
         return false;
     }
     out = value;

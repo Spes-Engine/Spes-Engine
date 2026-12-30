@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <span>
 
 #include "spes/core/types.h"
 
@@ -136,6 +137,24 @@ enum class EventType : u8 {
     MouseButtonUp,
     MouseMoved,
     MouseWheelScrolled,
+    // Mobile lifecycle (Android: onPause/onResume, surface creation/loss, onTrimMemory).
+    Paused,
+    Resumed,
+    SurfaceCreated,
+    SurfaceDestroyed,
+    LowMemory,
+    // Touch input. touchX/touchY are normalized to [0, 1]; touchId identifies a finger.
+    TouchDown,
+    TouchUp,
+    TouchMoved,
+    TouchCanceled,
+};
+
+// One active finger, in normalized [0, 1] coordinates.
+struct TouchPoint {
+    i64 id = 0;
+    f32 x = 0.0f;
+    f32 y = 0.0f;
 };
 
 // One platform event. Fields that do not apply to the event type keep their default values,
@@ -161,6 +180,11 @@ struct Event {
     // WindowResized.
     i32 windowWidth = 0;
     i32 windowHeight = 0;
+
+    // TouchDown / TouchUp / TouchMoved / TouchCanceled.
+    i64 touchId = 0;
+    f32 touchX = 0.0f;
+    f32 touchY = 0.0f;
 };
 
 // Removes and returns the next queued event. Returns false when the queue is empty (the
@@ -203,16 +227,34 @@ public:
     // Frame edge: true only during the frame a window close was requested in.
     bool windowCloseRequested() const { return m_windowCloseRequested; }
 
+    // Android lifecycle state, derived from Paused/Resumed and SurfaceCreated/SurfaceDestroyed.
+    // Defaults to running with an available surface so desktop games need no lifecycle events.
+    bool paused() const { return m_paused; }
+    bool surfaceAvailable() const { return m_surfaceAvailable; }
+
+    // Currently pressed fingers (normalized coordinates), for games that want raw multitouch.
+    std::span<const TouchPoint> activeTouches() const { return {m_touches.data(), m_touchCount}; }
+
+    // Window size in pixels used to convert normalized touch coordinates into mouse coordinates
+    // for the primary finger (default 1280x720).
+    void setViewport(i32 width, i32 height);
+
     // Clears per-frame edges (pressed/released, mouse delta, wheel, window close).
     // Held keys/buttons and the quit flag persist.
     void endFrame();
 
-    // Clears everything, including held keys and the quit flag.
+    // Clears everything, including held keys, touches, and the quit flag.
     void reset();
 
 private:
     static constexpr usize keyIndex(KeyCode key) { return static_cast<usize>(key); }
     static constexpr usize buttonIndex(MouseButton button) { return static_cast<usize>(button); }
+    static constexpr usize kMaxTouches = 8;
+
+    void pressTouch(i64 id, f32 x, f32 y);
+    void moveTouch(i64 id, f32 x, f32 y);
+    void releaseTouch(i64 id, f32 x, f32 y);
+    i32 touchToAxis(f32 normalized, i32 extent) const;
 
     std::array<bool, static_cast<usize>(KeyCode::Count)> m_keysDown{};
     std::array<bool, static_cast<usize>(KeyCode::Count)> m_keysPressed{};
@@ -229,6 +271,14 @@ private:
     f32 m_wheelY = 0.0f;
     bool m_quitRequested = false;
     bool m_windowCloseRequested = false;
+    bool m_paused = false;
+    bool m_surfaceAvailable = true;
+
+    std::array<TouchPoint, kMaxTouches> m_touches{};
+    usize m_touchCount = 0;
+    i64 m_primaryTouchId = -1;
+    i32 m_viewportWidth = 1280;
+    i32 m_viewportHeight = 720;
 };
 
 }  // namespace spes

@@ -69,6 +69,9 @@ rhi::NativeWindow toRhiWindow(const NativeWindowHandle& handle) {
     case NativeWindowType::Wayland:
         window.kind = rhi::NativeWindowKind::Wayland;
         break;
+    case NativeWindowType::Android:
+        window.kind = rhi::NativeWindowKind::Android;
+        break;
     case NativeWindowType::Unknown:
         break;
     }

@@ -1,6 +1,8 @@
 #include "spes/platform/input.h"
 
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <cmath>
 
 #include "spes/platform/platform.h"
 
@@ -249,10 +251,28 @@ bool pollEvent(Event& outEvent) {
             outEvent.windowId = static_cast<u32>(sdlEvent.window.windowID);
             break;
         case SDL_EVENT_WINDOW_RESIZED:
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             outEvent.type = EventType::WindowResized;
             outEvent.windowId = static_cast<u32>(sdlEvent.window.windowID);
             outEvent.windowWidth = sdlEvent.window.data1;
             outEvent.windowHeight = sdlEvent.window.data2;
+            break;
+        case SDL_EVENT_WINDOW_SHOWN:
+            outEvent.type = EventType::SurfaceCreated;
+            outEvent.windowId = static_cast<u32>(sdlEvent.window.windowID);
+            break;
+        case SDL_EVENT_WINDOW_HIDDEN:
+            outEvent.type = EventType::SurfaceDestroyed;
+            outEvent.windowId = static_cast<u32>(sdlEvent.window.windowID);
+            break;
+        case SDL_EVENT_WILL_ENTER_BACKGROUND:
+            outEvent.type = EventType::Paused;
+            break;
+        case SDL_EVENT_DID_ENTER_FOREGROUND:
+            outEvent.type = EventType::Resumed;
+            break;
+        case SDL_EVENT_LOW_MEMORY:
+            outEvent.type = EventType::LowMemory;
             break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
             outEvent.type = EventType::WindowFocusGained;
@@ -301,6 +321,26 @@ bool pollEvent(Event& outEvent) {
             outEvent.wheelX = sdlEvent.wheel.x;
             outEvent.wheelY = sdlEvent.wheel.y;
             break;
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_MOTION:
+        case SDL_EVENT_FINGER_CANCELED: {
+            const SDL_TouchFingerEvent& finger = sdlEvent.tfinger;
+            if (sdlEvent.type == SDL_EVENT_FINGER_DOWN) {
+                outEvent.type = EventType::TouchDown;
+            } else if (sdlEvent.type == SDL_EVENT_FINGER_UP) {
+                outEvent.type = EventType::TouchUp;
+            } else if (sdlEvent.type == SDL_EVENT_FINGER_MOTION) {
+                outEvent.type = EventType::TouchMoved;
+            } else {
+                outEvent.type = EventType::TouchCanceled;
+            }
+            outEvent.windowId = static_cast<u32>(finger.windowID);
+            outEvent.touchId = static_cast<i64>(finger.fingerID);
+            outEvent.touchX = finger.x;
+            outEvent.touchY = finger.y;
+            break;
+        }
         default:
             // Unhandled SDL event kinds (text input, gamepad, ...) are skipped for now; keep
             // draining the queue until a handled event or the end of the queue.
@@ -317,6 +357,91 @@ void clearPendingEvents() {
 }
 
 // ---- InputState --------------------------------------------------------------------------------
+
+i32 InputState::touchToAxis(f32 normalized, i32 extent) const {
+    const f32 clamped = std::clamp(normalized, 0.0f, 1.0f);
+    return static_cast<i32>(std::lround(clamped * static_cast<f32>(extent)));
+}
+
+void InputState::setViewport(i32 width, i32 height) {
+    if (width > 0) {
+        m_viewportWidth = width;
+    }
+    if (height > 0) {
+        m_viewportHeight = height;
+    }
+}
+
+// The first finger down acts as a mouse pointer: its press/drag/release maps to left button
+// and mouse motion, so mouse-driven code (such as a camera) works with a single touch.
+void InputState::pressTouch(i64 id, f32 x, f32 y) {
+    usize index = m_touchCount;
+    for (usize i = 0; i < m_touchCount; ++i) {
+        if (m_touches[i].id == id) {
+            index = i;
+            break;
+        }
+    }
+    if (index == m_touchCount) {
+        if (m_touchCount >= m_touches.size()) {
+            return;
+        }
+        m_touches[m_touchCount++] = TouchPoint{id, x, y};
+    } else {
+        m_touches[index].x = x;
+        m_touches[index].y = y;
+    }
+
+    Event synthetic;
+    synthetic.mouseX = touchToAxis(x, m_viewportWidth);
+    synthetic.mouseY = touchToAxis(y, m_viewportHeight);
+    if (m_primaryTouchId < 0) {
+        m_primaryTouchId = id;
+        synthetic.type = EventType::MouseButtonDown;
+        synthetic.mouseButton = MouseButton::Left;
+    } else if (id == m_primaryTouchId) {
+        synthetic.type = EventType::MouseMoved;
+    } else {
+        return;
+    }
+    processEvent(synthetic);
+}
+
+void InputState::moveTouch(i64 id, f32 x, f32 y) {
+    for (usize i = 0; i < m_touchCount; ++i) {
+        if (m_touches[i].id == id) {
+            m_touches[i].x = x;
+            m_touches[i].y = y;
+            if (id == m_primaryTouchId) {
+                Event synthetic;
+                synthetic.type = EventType::MouseMoved;
+                synthetic.mouseX = touchToAxis(x, m_viewportWidth);
+                synthetic.mouseY = touchToAxis(y, m_viewportHeight);
+                processEvent(synthetic);
+            }
+            return;
+        }
+    }
+}
+
+void InputState::releaseTouch(i64 id, f32 x, f32 y) {
+    for (usize i = 0; i < m_touchCount; ++i) {
+        if (m_touches[i].id == id) {
+            m_touches[i] = m_touches[m_touchCount - 1];
+            --m_touchCount;
+            break;
+        }
+    }
+    if (id == m_primaryTouchId) {
+        m_primaryTouchId = -1;
+        Event synthetic;
+        synthetic.type = EventType::MouseButtonUp;
+        synthetic.mouseButton = MouseButton::Left;
+        synthetic.mouseX = touchToAxis(x, m_viewportWidth);
+        synthetic.mouseY = touchToAxis(y, m_viewportHeight);
+        processEvent(synthetic);
+    }
+}
 
 void InputState::processEvent(const Event& event) {
     switch (event.type) {
@@ -384,6 +509,29 @@ void InputState::processEvent(const Event& event) {
         m_wheelX += event.wheelX;
         m_wheelY += event.wheelY;
         break;
+    case EventType::Paused:
+        m_paused = true;
+        break;
+    case EventType::Resumed:
+        m_paused = false;
+        break;
+    case EventType::SurfaceCreated:
+        m_surfaceAvailable = true;
+        break;
+    case EventType::SurfaceDestroyed:
+        m_surfaceAvailable = false;
+        break;
+    case EventType::TouchDown:
+        pressTouch(event.touchId, event.touchX, event.touchY);
+        break;
+    case EventType::TouchMoved:
+        moveTouch(event.touchId, event.touchX, event.touchY);
+        break;
+    case EventType::TouchUp:
+    case EventType::TouchCanceled:
+        releaseTouch(event.touchId, event.touchX, event.touchY);
+        break;
+    case EventType::LowMemory:
     case EventType::None:
     case EventType::WindowResized:
     case EventType::WindowFocusGained:
@@ -434,6 +582,11 @@ void InputState::reset() {
     m_mouseX = 0;
     m_mouseY = 0;
     m_quitRequested = false;
+    m_paused = false;
+    m_surfaceAvailable = true;
+    m_touches.fill(TouchPoint{});
+    m_touchCount = 0;
+    m_primaryTouchId = -1;
     endFrame();
 }
 

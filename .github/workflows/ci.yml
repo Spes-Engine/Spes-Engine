@@ -136,6 +136,41 @@ jobs:
           SPES_REQUIRE_GPU: "1"
         run: ctest --preset ${{ matrix.preset }}
 
+  android:
+    name: Android APK (arm64-v8a)
+    runs-on: ubuntu-24.04
+    env:
+      ANDROID_NDK_VERSION: "28.2.13676358"
+      ANDROID_CMAKE_VERSION: "3.31.5"
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}" \
+            "cmake;${ANDROID_CMAKE_VERSION}"
+
+      # Runs the engine's Android NDK cross-compile (CMake external native build) and packages
+      # the cube sample as libspes_cube.so. No emulator or device is used.
+      - name: Build debug APK
+        working-directory: platforms/android
+        run: ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spes-cube-android-debug
+          path: platforms/android/app/build/outputs/apk/debug/app-debug.apk
+
   tidy:
     name: clang-tidy
     runs-on: ubuntu-24.04
