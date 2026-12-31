@@ -63,7 +63,7 @@ typedef struct SpesHostApi {  // NOLINT(modernize-use-using)
                         uint32_t sizeBytes);
 } SpesHostApi;
 
-typedef struct SpesGameplayApi {
+typedef struct SpesGameplayApi {  // NOLINT(modernize-use-using)
     uint32_t abiVersion;
     int (*registerComponents)(const SpesHostApi* host, void* world);
     int (*onLoad)(const SpesHostApi* host, void* world);
@@ -71,7 +71,7 @@ typedef struct SpesGameplayApi {
     void (*onUnload)(const SpesHostApi* host, void* world);
 } SpesGameplayApi;
 
-typedef const SpesGameplayApi* (*SpesGameplayApiFn)(void);
+typedef const SpesGameplayApi* (*SpesGameplayApiFn)(void);  // NOLINT(modernize-use-using)
 
 // The only symbol exported by a gameplay module.
 #if defined(_WIN32)

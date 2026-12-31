@@ -7,30 +7,22 @@
 #include "spes/core/result.h"
 #include "spes/core/types.h"
 #include "spes/rhi/device.h"
+#include "spes/rhi/shader_metadata.h"
 
 namespace spes::render {
 
-// Loads a SPIR-V module compiled by spes_compile_slang() into engine/render/shaders/. The directory is
-// provided by the SPES_RENDER_SHADER_DIR compile definition; when shaders were not compiled (no slangc),
-// readRenderSpirv() returns ErrorCode::Unsupported so dependent targets can skip cleanly.
-inline Result<std::vector<u32>> readRenderSpirv(const char* stem) {
+// Loads a compiled shader module produced by spes_compile_slang() from engine/render/shaders/:
+// SPIR-V (.spv) on Linux/Windows, a Metal library (.metallib) on macOS. The directory is provided
+// by the SPES_RENDER_SHADER_DIR compile definition; when shaders were not compiled (no slangc),
+// readRenderShaderCode() returns ErrorCode::Unsupported so dependent targets can skip cleanly.
+inline Result<std::vector<u8>> readRenderShaderCode(const char* stem) {
 #ifndef SPES_RENDER_SHADER_DIR
     (void)stem;
     return makeError(ErrorCode::Unsupported, "render shaders were not compiled (no slangc)");
 #else
-    const std::string path = std::string(SPES_RENDER_SHADER_DIR) + "/" + stem + ".spv";
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.good()) {
-        return makeError(ErrorCode::IoError, "cannot open compiled render shader");
-    }
-    const std::streamsize size = file.tellg();
-    if (size <= 0 || size % static_cast<std::streamsize>(sizeof(u32)) != 0) {
-        return makeError(ErrorCode::InvalidData, "compiled render shader has an invalid size");
-    }
-    std::vector<u32> code(static_cast<usize>(size) / sizeof(u32));
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(code.data()), size);
-    if (!file.good()) {
+    const std::string base = std::string(SPES_RENDER_SHADER_DIR) + "/" + stem;
+    std::vector<u8> code;
+    if (!rhi::readShaderModule(base, code)) {
         return makeError(ErrorCode::IoError, "cannot read compiled render shader");
     }
     return code;
@@ -39,12 +31,19 @@ inline Result<std::vector<u32>> readRenderSpirv(const char* stem) {
 
 inline Result<rhi::ShaderHandle> loadRenderShader(rhi::Device& device, const char* stem,
                                                   const char* debugName) {
-    Result<std::vector<u32>> code = readRenderSpirv(stem);
+    Result<std::vector<u8>> code = readRenderShaderCode(stem);
     if (!code) {
         return code.error();
     }
-    return device.createShader({.code = code.value().data(),
-                                .codeSizeBytes = code.value().size() * sizeof(u32),
+#ifdef SPES_RENDER_SHADER_DIR
+    const std::string base = std::string(SPES_RENDER_SHADER_DIR) + "/" + stem;
+    const u32 threadGroupSize = rhi::readComputeThreadGroupSize(base);
+#else
+    const u32 threadGroupSize = 0;
+#endif
+    return device.createShader({.code = reinterpret_cast<const u32*>(code.value().data()),
+                                .codeSizeBytes = code.value().size(),
+                                .computeThreadGroupSize = threadGroupSize,
                                 .debugName = debugName});
 }
 

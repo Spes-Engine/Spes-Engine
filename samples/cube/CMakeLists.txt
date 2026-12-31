@@ -28,7 +28,7 @@ if(ANDROID)
 endif()
 
 add_executable(spes_sample_cube main.cpp)
-target_link_libraries(spes_sample_cube PRIVATE spes::core spes::math spes::platform spes::rhi_vulkan spes::render)
+target_link_libraries(spes_sample_cube PRIVATE spes::core spes::math spes::platform spes::rhi_backend spes::render)
 add_dependencies(spes_sample_cube spes_sample_cube_shaders)
 target_compile_definitions(spes_sample_cube PRIVATE
     "SPES_SAMPLE_SHADER_DIR=\"${CMAKE_CURRENT_BINARY_DIR}/shaders\"")

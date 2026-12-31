@@ -44,11 +44,22 @@ the swapchain (not merely resize it) on `SurfaceDestroyed` / `SurfaceCreated`. S
 pixels, which differs on high-DPI displays. Use the pixel size for swapchains and render targets.
 
 `Window::nativeHandle()` returns the operating system's own handles (`NativeWindowHandle`: Win32 `HWND`
-and `HINSTANCE`, X11 `Display*` and window id, Wayland `wl_display*` and `wl_surface*`, or Android
-`ANativeWindow*`), which a graphics
-API needs to create a surface. The type is `Unknown` where no native handle exists (for example SDL's dummy
-video driver). The RHI deliberately does not depend on the platform layer, so the application converts
-`NativeWindowHandle` to `rhi::NativeWindow` (see `samples/triangle/main.cpp`).
+and `HINSTANCE`, X11 `Display*` and window id, Wayland `wl_display*` and `wl_surface*`, Android
+`ANativeWindow*`, or macOS `NSWindow*` via SDL's `SDL_PROP_WINDOW_COCOA_WINDOW_POINTER`), which a
+graphics API needs to create a surface. The type is `Unknown` where no native handle exists (for
+example SDL's dummy video driver). The RHI deliberately does not depend on the platform layer, so the
+application converts `NativeWindowHandle` to `rhi::NativeWindow` (see `samples/triangle/main.cpp`).
+`NativeWindowKind::Cocoa` / `NativeWindowType::Cocoa` are resolved from synthetic properties in the
+platform tests (`engine/platform/tests/test_android.cpp`), so the mapping is checked on every platform.
+
+### macOS
+
+SDL3 creates a Cocoa `NSWindow` and reports its backing-store pixel size through `pixelWidth()` /
+`pixelHeight()`, which already accounts for Retina scaling; the Metal backend sets
+`CAMetalLayer.contentsScale = 1.0` and sizes `drawableSize` from those pixel dimensions. Resizing a
+window resizes the layer and reports `ErrorCode::OutOfDate` from `beginFrame()` while the surface lags
+behind the window, matching the other platforms. Keyboard and mouse events come through SDL3 as on
+desktop; trackpad gestures are out of scope (see `docs/metal.md`).
 
 ## Filesystem
 

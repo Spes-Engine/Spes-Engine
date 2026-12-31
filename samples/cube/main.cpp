@@ -2,10 +2,11 @@
 // test of the RHI (compute, indirect draws, bindless samplers/textures, mipmaps), the render graph,
 // and the render module.
 //
-//   spes_sample_cube [--frames=N] [--validation] [--dump-graph]
+//   spes_sample_cube [--frames=N] [--validation] [--dump-graph] [--backend=vulkan|metal]
 //
 //   --frames=N     render N frames with a deterministic orbiting camera, resizing halfway, then exit
-//   --validation   enable the Vulkan validation layer; validation errors make the exit code non-zero
+//   --validation   enable backend validation; validation errors make the exit code non-zero
+//   --backend=...  override the platform default backend (Metal on macOS, Vulkan elsewhere)
 //   --dump-graph   print the render graph's debug description for the first frame
 //
 // Controls (when --frames is not set): WASD to move, hold right mouse button and drag to look,
@@ -33,6 +34,8 @@
 #include "spes/platform/filesystem.h"
 #include "spes/platform/input.h"
 #include "spes/platform/platform.h"
+#include "spes/rhi/shader_metadata.h"
+#include "spes/rhi_backend/device_factory.h"
 
 #if defined(SPES_PLATFORM_ANDROID)
 // Renames main() to SDL_main(), which is called by SDLActivity on Android.
@@ -104,6 +107,9 @@ rhi::NativeWindow toRhiWindow(const NativeWindowHandle& handle) {
     case NativeWindowType::Android:
         window.kind = rhi::NativeWindowKind::Android;
         break;
+    case NativeWindowType::Cocoa:
+        window.kind = rhi::NativeWindowKind::Cocoa;
+        break;
     case NativeWindowType::Unknown:
         break;
     }
@@ -114,19 +120,16 @@ rhi::NativeWindow toRhiWindow(const NativeWindowHandle& handle) {
 }
 
 #if !defined(SPES_PLATFORM_ANDROID)
-bool loadSpirv(const std::string& path, std::vector<u32>& code) {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.good()) {
-        return false;
+Result<rhi::ShaderHandle> loadSampleShader(rhi::Device& device, const std::string& base,
+                                           const char* debugName) {
+    std::vector<u8> code;
+    if (!rhi::readShaderModule(base, code)) {
+        return makeError(ErrorCode::IoError, "cannot read the compiled shader");
     }
-    const std::streamsize size = file.tellg();
-    if (size <= 0 || size % 4 != 0) {
-        return false;
-    }
-    code.resize(static_cast<usize>(size) / sizeof(u32));
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(code.data()), size);
-    return file.good();
+    return device.createShader({.code = reinterpret_cast<const u32*>(code.data()),
+                                .codeSizeBytes = code.size(),
+                                .computeThreadGroupSize = rhi::readComputeThreadGroupSize(base),
+                                .debugName = debugName});
 }
 #endif
 
@@ -153,15 +156,21 @@ int main(int argc, char** argv) {
     u32 maxFrames = 0;  // 0 = run until the window is closed
     bool validation = false;
     bool dumpGraph = false;
+    const char* backend = nullptr;
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--frames=", 9) == 0) {
             maxFrames = static_cast<u32>(std::strtoul(argv[i] + 9, nullptr, 10));
+        } else if (std::strncmp(argv[i], "--backend=", 10) == 0) {
+            backend = argv[i] + 10;
         } else if (std::strcmp(argv[i], "--validation") == 0) {
             validation = true;
         } else if (std::strcmp(argv[i], "--dump-graph") == 0) {
             dumpGraph = true;
         } else {
-            std::fprintf(stderr, "usage: %s [--frames=N] [--validation] [--dump-graph]\n", argv[0]);
+            std::fprintf(stderr,
+                         "usage: %s [--frames=N] [--validation] [--dump-graph] "
+                         "[--backend=vulkan|metal]\n",
+                         argv[0]);
             return 1;
         }
     }
@@ -187,12 +196,13 @@ int main(int argc, char** argv) {
         }
         Window window = std::move(windowResult.value());
 
-        rhi_vulkan::VulkanDeviceDesc deviceDesc;
+        rhi_backend::DeviceOptions deviceDesc;
         deviceDesc.applicationName = "Spes cube sample";
         deviceDesc.enableValidation = validation;
-        Result<std::unique_ptr<rhi::Device>> deviceResult = rhi_vulkan::createVulkanDevice(deviceDesc);
+        deviceDesc.backend = backend;
+        Result<std::unique_ptr<rhi::Device>> deviceResult = rhi_backend::createDevice(deviceDesc);
         if (!deviceResult) {
-            SPES_LOG_ERROR("sample", "cannot create a Vulkan device: %s", deviceResult.error().message);
+            SPES_LOG_ERROR("sample", "cannot create a graphics device: %s", deviceResult.error().message);
             shutdownPlatform();
             return unavailableExit;
         }
@@ -246,19 +256,10 @@ int main(int argc, char** argv) {
             exitCode = 1;
         }
 #else
-        const std::string shaderPath = std::string(SPES_SAMPLE_SHADER_DIR) + "/mesh_instanced.spv";
-        if (!loadSpirv(shaderPath, code)) {
-            SPES_LOG_ERROR("sample", "cannot read the shader %s", shaderPath.c_str());
-            exitCode = 1;
-        }
+        const std::string shaderBase = std::string(SPES_SAMPLE_SHADER_DIR) + "/mesh_instanced";
+        std::string cullBase;
 #ifdef SPES_RENDER_SHADER_DIR
-        Result<std::vector<u32>> cullResultCode = render::readRenderSpirv("cull");
-        if (!cullResultCode) {
-            SPES_LOG_ERROR("sample", "cannot read the cull shader: %s", cullResultCode.error().message);
-            exitCode = 1;
-        } else {
-            cullCode = std::move(cullResultCode.value());
-        }
+        cullBase = std::string(SPES_RENDER_SHADER_DIR) + "/cull";
 #else
         SPES_LOG_ERROR("sample", "render shaders were not compiled (no slangc)");
         exitCode = 1;
@@ -274,8 +275,12 @@ int main(int argc, char** argv) {
         u32 textureIndex = rhi::kInvalidBindlessIndex;
         u32 samplerIndex = rhi::kInvalidBindlessIndex;
         if (exitCode == 0) {
+#if defined(SPES_PLATFORM_ANDROID)
             const Result<rhi::ShaderHandle> shaderResult =
                 device.createShader({.code = code.data(), .codeSizeBytes = code.size() * sizeof(u32)});
+#else
+            const Result<rhi::ShaderHandle> shaderResult = loadSampleShader(device, shaderBase, "cube");
+#endif
             if (!shaderResult) {
                 SPES_LOG_ERROR("sample", "createShader failed: %s", shaderResult.error().message);
                 exitCode = 1;
@@ -304,8 +309,12 @@ int main(int argc, char** argv) {
                     pipeline = pipelineResult.value();
                 }
             }
+#if defined(SPES_PLATFORM_ANDROID)
             const Result<rhi::ShaderHandle> cullShaderResult = device.createShader(
                 {.code = cullCode.data(), .codeSizeBytes = cullCode.size() * sizeof(u32)});
+#else
+            const Result<rhi::ShaderHandle> cullShaderResult = loadSampleShader(device, cullBase, "cull");
+#endif
             if (!cullShaderResult) {
                 SPES_LOG_ERROR("sample", "createShader(cull) failed: %s", cullShaderResult.error().message);
                 exitCode = 1;

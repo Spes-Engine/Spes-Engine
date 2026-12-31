@@ -15,10 +15,13 @@ struct VSOutput {
 };
 
 // Prefix of pbr_types.h FrameConstants: element [0] offset 0 and viewProjCols offsets 0..63 match.
+#ifndef SPES_METAL
 struct FrameConstants {
     float4 viewProjCols[4];
 };
+#endif
 
+#ifndef SPES_METAL
 struct GpuInstance {
     float4 modelCols[4];
     float4 boundingSphere;
@@ -27,8 +30,10 @@ struct GpuInstance {
     uint flags;
     uint pad;
 };
+#endif
 
 // Matches assets::Meshlet (48 bytes, std430).
+#ifndef SPES_METAL
 struct GpuMeshlet {
     uint vertexOffset;     // offset into g_meshletVertIndices
     uint triangleOffset;   // byte offset into per-triangle list (3 bytes per triangle)
@@ -37,6 +42,7 @@ struct GpuMeshlet {
     float4 boundingSphere;
     float4 cone;
 };
+#endif
 
 struct TaskPayload {
     uint meshletIds[32];
@@ -65,16 +71,19 @@ struct PushConstants {
 
 [[vk::push_constant]] PushConstants g_pc;
 
+#include "spes_bindless.slang"
 // Binding numbers match pbr.slang for shared arrays (g_frames = 3, g_materials = 4 in fragment,
 // g_instances = 6); remaining storage arrays use 7, 8, 9 and ByteAddressBuffer 4. Every storage
 // binding slot is backed by the same bindless buffer table in rhi_vulkan, and each stage indexes
 // with its own buffer's bindless index.
+#ifndef SPES_METAL
 [[vk::binding(7, 0)]] StructuredBuffer<GpuMeshlet> g_meshlets[];
 [[vk::binding(3, 0)]] StructuredBuffer<FrameConstants> g_frames[];
 [[vk::binding(6, 0)]] StructuredBuffer<GpuInstance> g_instances[];
 [[vk::binding(8, 0)]] StructuredBuffer<uint> g_meshletVertIndices[];
 [[vk::binding(9, 0)]] StructuredBuffer<uint> g_packedTris[];
 [[vk::binding(4, 0)]] ByteAddressBuffer g_sourceVerts[];
+#endif
 
 float4 mulCols(float4 c0, float4 c1, float4 c2, float4 c3, float4 v) {
     return c0 * v.x + c1 * v.y + c2 * v.z + c3 * v.w;

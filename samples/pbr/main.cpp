@@ -3,6 +3,7 @@
 //
 //   spes_sample_pbr [--assets=<root> --model=<name>] [--environment=<file.hdr>]
 //                   [--frames=N] [--meshlets=auto|mesh|fallback] [--validation] [--dump-graph]
+//                   [--backend=vulkan|metal]
 //
 //   --assets / --model  load an imported glTF model instead of the default sphere grid
 //   --environment       Radiance .hdr equirectangular environment (default: procedural sky)
@@ -10,7 +11,8 @@
 //   --meshlets          meshlet draw path: auto (mesh shaders when supported, else fallback indirect),
 //                       mesh (task+mesh shaders, requires VK_EXT_mesh_shader), fallback (compute cull
 //                       + indirect draws)
-//   --validation        enable the Vulkan validation layer
+//   --validation        enable backend validation
+//   --backend=...       override the platform default backend (Metal on macOS, Vulkan elsewhere)
 //   --dump-graph        print the render graph's debug description for the first frame
 //
 // Controls (when --frames is not set): the fly camera from samples/common/fly_camera.h,
@@ -51,6 +53,7 @@
 #include "spes/render/pbr_renderer.h"
 #include "spes/render/render_graph.h"
 #include "spes/render/upload.h"
+#include "spes/rhi_backend/device_factory.h"
 #include "spes/rhi_vulkan/vulkan_device.h"
 
 using namespace spes;
@@ -105,6 +108,9 @@ rhi::NativeWindow toRhiWindow(const NativeWindowHandle& handle) {
         break;
     case NativeWindowType::Android:
         window.kind = rhi::NativeWindowKind::Android;
+        break;
+    case NativeWindowType::Cocoa:
+        window.kind = rhi::NativeWindowKind::Cocoa;
         break;
     case NativeWindowType::Unknown:
         break;
@@ -256,6 +262,7 @@ int main(int argc, char** argv) {
     u32 maxFrames = 0;  // 0 = run until the window is closed
     bool validation = false;
     bool dumpGraph = false;
+    const char* backend = nullptr;
     render::MeshletPath meshletPath = render::MeshletPath::Auto;
     const auto meshletPathName = [](render::MeshletPath p) {
         switch (p) {
@@ -277,6 +284,8 @@ int main(int argc, char** argv) {
             environmentPath = argv[i] + 14;
         } else if (std::strncmp(argv[i], "--frames=", 9) == 0) {
             maxFrames = static_cast<u32>(std::strtoul(argv[i] + 9, nullptr, 10));
+        } else if (std::strncmp(argv[i], "--backend=", 10) == 0) {
+            backend = argv[i] + 10;
         } else if (std::strcmp(argv[i], "--validation") == 0) {
             validation = true;
         } else if (std::strcmp(argv[i], "--dump-graph") == 0) {
@@ -297,7 +306,8 @@ int main(int argc, char** argv) {
         } else {
             std::fprintf(stderr,
                          "usage: %s [--assets=<root> --model=<name>] [--environment=<file.hdr>] "
-                         "[--frames=N] [--meshlets=auto|mesh|fallback] [--validation] [--dump-graph]\n",
+                         "[--frames=N] [--meshlets=auto|mesh|fallback] [--validation] [--dump-graph] "
+                         "[--backend=vulkan|metal]\n",
                          argv[0]);
             return 1;
         }
@@ -329,12 +339,13 @@ int main(int argc, char** argv) {
         }
         Window window = std::move(windowResult.value());
 
-        rhi_vulkan::VulkanDeviceDesc deviceDesc;
+        rhi_backend::DeviceOptions deviceDesc;
         deviceDesc.applicationName = "Spes PBR sample";
         deviceDesc.enableValidation = validation;
-        Result<std::unique_ptr<rhi::Device>> deviceResult = rhi_vulkan::createVulkanDevice(deviceDesc);
+        deviceDesc.backend = backend;
+        Result<std::unique_ptr<rhi::Device>> deviceResult = rhi_backend::createDevice(deviceDesc);
         if (!deviceResult) {
-            SPES_LOG_ERROR("sample", "cannot create a Vulkan device: %s", deviceResult.error().message);
+            SPES_LOG_ERROR("sample", "cannot create a graphics device: %s", deviceResult.error().message);
             shutdownPlatform();
             return unavailableExit;
         }

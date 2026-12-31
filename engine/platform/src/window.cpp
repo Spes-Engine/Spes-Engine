@@ -84,6 +84,9 @@ NativeWindowHandle nativeHandleFromProperties(const NativeWindowProperties& prop
     if (properties.androidWindow != nullptr) {
         result.type = NativeWindowType::Android;
         result.window = properties.androidWindow;
+    } else if (properties.cocoaWindow != nullptr) {
+        result.type = NativeWindowType::Cocoa;
+        result.window = properties.cocoaWindow;
     } else if (properties.win32Hwnd != nullptr) {
         result.type = NativeWindowType::Win32;
         result.window = properties.win32Hwnd;
@@ -110,6 +113,7 @@ NativeWindowHandle Window::nativeHandle() const {
     NativeWindowProperties values;
     values.androidWindow =
         SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+    values.cocoaWindow = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
     values.win32Hwnd = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
     values.win32Instance =
         SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, nullptr);

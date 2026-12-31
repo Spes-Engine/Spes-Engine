@@ -1,6 +1,7 @@
 // Fullscreen-triangle skybox pass: reconstructs a view ray from the inverse view-projection matrix
 // and samples the environment cube (linear HDR). Drawn first with depth test and write disabled.
 
+#ifndef SPES_METAL
 struct FrameConstants {
     float4 viewProjCols[4];
     float4 invViewProjCols[4];
@@ -22,6 +23,7 @@ struct FrameConstants {
     uint skySamplerIndex;
     uint pad[3];
 };
+#endif
 
 struct PushConstants {
     uint frameBufferIndex;
@@ -32,9 +34,12 @@ struct PushConstants {
 
 [[vk::push_constant]] PushConstants g_pc;
 
+#include "spes_bindless.slang"
+#ifndef SPES_METAL
 [[vk::binding(1, 0)]] SamplerState g_samplers[];
 [[vk::binding(2, 0)]] TextureCube g_cubes[];
 [[vk::binding(3, 0)]] StructuredBuffer<FrameConstants> g_frames[];
+#endif
 
 struct VSOutput {
     float4 position : SV_Position;

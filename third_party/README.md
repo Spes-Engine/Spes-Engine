@@ -39,11 +39,15 @@ hashes. The Vulkan *loader* is not linked at build time — volk loads it at run
 
 ## Slang
 
-`cmake/SpesSlang.cmake` downloads the pinned release for Linux x86-64 and Windows x86-64 hosts and verifies its
-SHA-256. To use your own build, pass `-DSPES_SLANGC=/path/to/slangc` (or set the `SPES_SLANGC` environment
-variable); `-DSPES_FETCH_SLANG=OFF` disables the download and falls back to `slangc` on `PATH`. CI passes
-`-DSPES_REQUIRE_SLANG=ON` so a missing compiler is a configure error instead of silently skipped shader
-tests. To update the pinned release, change the version and both hashes in `cmake/SpesSlang.cmake`.
+`cmake/SpesSlang.cmake` downloads the pinned release for Linux x86-64, Windows x86-64 and macOS x86-64/arm64
+hosts and verifies its SHA-256. To use your own build, pass `-DSPES_SLANGC=/path/to/slangc` (or set the
+`SPES_SLANGC` environment variable); `-DSPES_FETCH_SLANG=OFF` disables the download and falls back to
+`slangc` on `PATH`. CI passes `-DSPES_REQUIRE_SLANG=ON` so a missing compiler is a configure error instead
+of silently skipped shader tests. To update the pinned release, change the version and all four hashes in
+`cmake/SpesSlang.cmake`.
+
+**Metal:** no new third-party dependency in v0.15.0. Metal, Foundation, AppKit and QuartzCore are Apple
+system frameworks; MoltenVK is not used.
 
 ## glTF and image decoding
 

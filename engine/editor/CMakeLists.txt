@@ -51,7 +51,7 @@ spes_add_module(editor
         spes::math
         spes::platform
         spes::rhi
-        spes::rhi_vulkan
+        spes::rhi_backend
         spes::render
         spes::assets
         spes::scene

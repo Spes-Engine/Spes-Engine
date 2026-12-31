@@ -11,7 +11,7 @@ add_executable(spes_gpu_tests
     test_textured_mesh_gpu.cpp
     test_model_gpu.cpp
     test_shadows_bloom_fxaa_gpu.cpp)
-target_link_libraries(spes_gpu_tests PRIVATE spes::core spes::math spes::render spes::rhi_vulkan
+target_link_libraries(spes_gpu_tests PRIVATE spes::core spes::math spes::render spes::rhi_backend
     spes::assets spes::platform spes_test_support)
 spes_apply_test_options(spes_gpu_tests)
 set_target_properties(spes_gpu_tests PROPERTIES FOLDER "tests")

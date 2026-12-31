@@ -26,7 +26,7 @@
 #include "spes/render/pbr_renderer.h"
 #include "spes/render/pbr_types.h"
 #include "spes/render/upload.h"
-#include "spes/rhi_vulkan/vulkan_device.h"
+#include "spes/rhi_backend/device_factory.h"
 #include "spes/runtime/gameplay_host.h"
 #include "spes/runtime/gameplay_module.h"
 #include "spes/scene/scene_file.h"
@@ -74,6 +74,9 @@ rhi::NativeWindow toRhiWindow(const NativeWindowHandle& handle) {
     case NativeWindowType::Android:
         window.kind = rhi::NativeWindowKind::Android;
         break;
+    case NativeWindowType::Cocoa:
+        window.kind = rhi::NativeWindowKind::Cocoa;
+        break;
     case NativeWindowType::Unknown:
         break;
     }
@@ -93,6 +96,7 @@ struct Options {
     std::string gameplayPath = SPES_EDITOR_GAMEPLAY_PATH;
     u32 maxFrames = 0;
     bool validation = false;
+    const char* backend = nullptr;
 };
 
 Options parseOptions(int argc, char** argv) {
@@ -110,8 +114,11 @@ Options parseOptions(int argc, char** argv) {
             options.maxFrames = end != value && frames > 0 ? static_cast<u32>(frames) : 0u;
         } else if (arg == "--validation") {
             options.validation = true;
+        } else if (arg.rfind("--backend=", 0) == 0) {
+            options.backend = arg.c_str() + 10;
         } else if (arg == "--help") {
-            std::fputs("spes_editor [--scene=<path>] [--gameplay=<path>] [--frames=N] [--validation]\n",
+            std::fputs("spes_editor [--scene=<path>] [--gameplay=<path>] [--frames=N] [--validation] "
+                       "[--backend=vulkan|metal]\n",
                        stdout);
         }
     }
@@ -251,12 +258,13 @@ int runEditor(int argc, char** argv, void (*updateCamera)(render::Camera&, const
         }
         Window window = std::move(windowResult.value());
 
-        rhi_vulkan::VulkanDeviceDesc deviceDesc;
+        rhi_backend::DeviceOptions deviceDesc;
         deviceDesc.applicationName = "Spes Editor";
         deviceDesc.enableValidation = options.validation;
-        Result<std::unique_ptr<rhi::Device>> deviceResult = rhi_vulkan::createVulkanDevice(deviceDesc);
+        deviceDesc.backend = options.backend;
+        Result<std::unique_ptr<rhi::Device>> deviceResult = rhi_backend::createDevice(deviceDesc);
         if (!deviceResult) {
-            SPES_LOG_ERROR("editor", "cannot create a Vulkan device: %s", deviceResult.error().message);
+            SPES_LOG_ERROR("editor", "cannot create a graphics device: %s", deviceResult.error().message);
             shutdownPlatform();
             return unavailableExit;
         }

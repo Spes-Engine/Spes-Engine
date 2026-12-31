@@ -5,9 +5,11 @@
 
 #include <cstdlib>
 #include <memory>
+#include <string>
 #include <vector>
 
-#include "spes/rhi_vulkan/vulkan_device.h"
+#include "spes/rhi/shader_metadata.h"
+#include "spes/rhi_backend/device_factory.h"
 
 namespace spes::gpu_test {
 
@@ -27,23 +29,27 @@ inline bool envIsSet(const char* name) {
 #endif
 }
 
-// Creates a device with validation enabled. Machines without a usable Vulkan GPU skip the test,
-// unless SPES_REQUIRE_GPU is set (CI installs a software driver and sets it), in which case a
-// missing device is a failure so the tests cannot silently stop running.
+// Creates a device with validation enabled using the platform's default backend (Metal on macOS,
+// Vulkan elsewhere), or the backend named by SPES_GPU_BACKEND. Machines without a usable GPU skip
+// the test with a logged reason, unless SPES_REQUIRE_GPU is set (CI installs a software Vulkan
+// driver on Linux and sets it), in which case a missing device is a failure.
 struct GpuFixture {
     GpuFixture() {
-        rhi_vulkan::VulkanDeviceDesc desc;
-        desc.applicationName = "spes gpu tests";
-        desc.enableValidation = true;
-        Result<std::unique_ptr<rhi::Device>> result = rhi_vulkan::createVulkanDevice(desc);
+        rhi_backend::DeviceOptions options;
+        options.applicationName = "spes gpu tests";
+        options.enableValidation = true;
+        if (envIsSet("SPES_GPU_BACKEND")) {
+            options.backend = std::getenv("SPES_GPU_BACKEND");
+        }
+        Result<std::unique_ptr<rhi::Device>> result = rhi_backend::createDevice(options);
         if (result) {
             device = std::move(result.value());
             return;
         }
         if (envIsSet("SPES_REQUIRE_GPU")) {
-            FAIL("SPES_REQUIRE_GPU is set but no Vulkan device could be created: " << result.error().message);
+            FAIL("SPES_REQUIRE_GPU is set but no GPU device could be created: " << result.error().message);
         }
-        MESSAGE("skipped: no Vulkan device (" << result.error().message << ")");
+        MESSAGE("skipped: no GPU device (" << result.error().message << ")");
         skipped = true;
     }
 
@@ -54,6 +60,17 @@ struct GpuFixture {
 template <typename T> T require(Result<T>&& result) {
     REQUIRE_MESSAGE(result.hasValue(), (result.hasValue() ? "" : result.error().message));
     return std::move(result.value());
+}
+
+// Loads <stem>.spv (Vulkan) or <stem>.metallib + <stem>.workgroup (Metal) and creates a shader.
+inline rhi::ShaderHandle loadShader(rhi::Device& device, const std::string& pathWithoutExtension) {
+    std::vector<u8> code;
+    REQUIRE_MESSAGE(rhi::readShaderModule(pathWithoutExtension, code),
+                    "cannot open " << pathWithoutExtension << SPES_SHADER_EXT);
+    return require(device.createShader(
+        {.code = reinterpret_cast<const u32*>(code.data()),
+         .codeSizeBytes = code.size(),
+         .computeThreadGroupSize = rhi::readComputeThreadGroupSize(pathWithoutExtension)}));
 }
 
 struct Pixel {

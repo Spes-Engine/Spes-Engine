@@ -182,11 +182,15 @@ const char* resourceStateName(ResourceState state);
 
 // ---- Shaders and pipelines -------------------------------------------------------------------------
 
-// A shader module holding compiled code (SPIR-V for the Vulkan backend). One module can contain
-// several entry points; pipelines select them by name.
+// A shader module holding compiled code (SPIR-V for Vulkan, a .metallib for Metal). One module can
+// contain several entry points; pipelines select them by name.
 struct ShaderDesc {
     const u32* code = nullptr;
     usize codeSizeBytes = 0;
+    // Declared compute workgroup X size from [numthreads(N, 1, 1)] (0 = backend default). Metal
+    // does not encode workgroup sizes in .metallib, so the compiler writes it into a
+    // <stem>.workgroup sidecar next to the module on Apple.
+    u32 computeThreadGroupSize = 0;
     const char* debugName = nullptr;
 };
 
@@ -298,7 +302,8 @@ static_assert(sizeof(DrawIndexedIndirectCommand) == 20, "unexpected indirect com
 //   X11:     display = Display*,  x11Window = the X11 Window id
 //   Wayland: display = wl_display*, window = wl_surface*
 //   Android: window = ANativeWindow*
-enum class NativeWindowKind : u8 { Unknown, Win32, X11, Wayland, Android };
+//   Cocoa:   window = NSWindow*
+enum class NativeWindowKind : u8 { Unknown, Win32, X11, Wayland, Android, Cocoa };
 
 struct NativeWindow {
     NativeWindowKind kind = NativeWindowKind::Unknown;

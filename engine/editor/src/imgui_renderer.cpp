@@ -9,8 +9,8 @@
 #include "spes/core/assert.h"
 #include "spes/core/memory.h"
 #include "spes/core/memory_resource.h"
-#include "spes/platform/filesystem.h"
 #include "spes/render/upload.h"
+#include "spes/rhi/shader_metadata.h"
 
 namespace spes::editor {
 
@@ -46,19 +46,12 @@ struct ImguiPushConstants {
 };
 static_assert(sizeof(ImguiPushConstants) == 16, "unexpected ImguiPushConstants size");
 
-Result<std::vector<u32>> readEditorSpirv(const char* stem) {
-    const std::string path = std::string(SPES_EDITOR_SHADER_DIR) + "/" + stem + ".spv";
-    AllocatorResource resource(defaultAllocator());
-    std::pmr::vector<u8> bytes(&resource);
-    Result<void> read = readFileBytes(path, bytes);
-    if (!read) {
-        return read.error();
+Result<std::vector<u8>> readEditorShader(const char* stem) {
+    const std::string base = std::string(SPES_EDITOR_SHADER_DIR) + "/" + stem;
+    std::vector<u8> code;
+    if (!rhi::readShaderModule(base, code)) {
+        return makeError(ErrorCode::IoError, "cannot read compiled editor shader");
     }
-    if (bytes.empty() || bytes.size() % sizeof(u32) != 0) {
-        return makeError(ErrorCode::InvalidData, "compiled editor shader has an invalid size");
-    }
-    std::vector<u32> code(bytes.size() / sizeof(u32));
-    std::memcpy(code.data(), bytes.data(), bytes.size());
     return code;
 }
 
@@ -74,8 +67,7 @@ void ImguiRendererDeleter::operator()(ImguiRenderer* ptr) const {
     destroy(defaultAllocator(), ptr);
 }
 
-ImguiRenderer::ImguiRenderer(rhi::Device& device, rhi::Format backbufferFormat)
-    : m_device(device), m_backbufferFormat(backbufferFormat) {}
+ImguiRenderer::ImguiRenderer(rhi::Device& device) : m_device(device) {}
 
 ImguiRenderer::~ImguiRenderer() {
     for (FrameUpload& frame : m_frames) {
@@ -101,18 +93,20 @@ ImguiRenderer::~ImguiRenderer() {
 }
 
 Result<ImguiRendererPtr> ImguiRenderer::create(rhi::Device& device, rhi::Format backbufferFormat) {
-    ImguiRendererPtr renderer(spes::create<ImguiRenderer>(defaultAllocator(), device, backbufferFormat),
+    ImguiRendererPtr renderer(spes::create<ImguiRenderer>(defaultAllocator(), device),
                               ImguiRendererDeleter{});
     if (!renderer) {
         return makeError(ErrorCode::OutOfMemory, "could not allocate the ImGui renderer");
     }
-    Result<std::vector<u32>> spirv = readEditorSpirv("imgui");
-    if (!spirv) {
-        return spirv.error();
+    Result<std::vector<u8>> code = readEditorShader("imgui");
+    if (!code) {
+        return code.error();
     }
     Result<rhi::ShaderHandle> shader =
-        device.createShader({.code = spirv.value().data(),
-                             .codeSizeBytes = spirv.value().size() * sizeof(u32),
+        device.createShader({.code = reinterpret_cast<const u32*>(code.value().data()),
+                             .codeSizeBytes = code.value().size(),
+                             .computeThreadGroupSize = rhi::readComputeThreadGroupSize(
+                                 std::string(SPES_EDITOR_SHADER_DIR) + "/imgui"),
                              .debugName = "imgui_shader"});
     if (!shader) {
         return shader.error();

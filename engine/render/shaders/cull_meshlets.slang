@@ -4,6 +4,7 @@
 // index buffer), the candidate index into the compacted visible list (read by meshlet_task.slang),
 // and atomically increments the visible meshlet count.
 
+#ifndef SPES_METAL
 struct GpuMeshletCandidate {
     float4 worldSphere;  // xyz = world center, w = world radius
     float4 worldCone;    // xyz = unit world cone axis, w = sin(maxAngle) or 2.0f to disable
@@ -16,6 +17,7 @@ struct GpuMeshletCandidate {
     uint pad1;
     uint pad2;
 };
+#endif
 
 struct PushConstants {
     uint candidateBufferIndex;   // set 0 binding 3
@@ -29,10 +31,18 @@ struct PushConstants {
 
 [[vk::push_constant]] PushConstants g_pc;
 
+#include "spes_bindless.slang"
+#ifdef SPES_METAL
+#undef g_visible
+#define g_visible g_spesBindless.visible
+#endif
+
+#ifndef SPES_METAL
 [[vk::binding(3, 0)]] StructuredBuffer<GpuMeshletCandidate> g_candidates[];
 [[vk::binding(7, 0)]] RWByteAddressBuffer g_commands[];
 [[vk::binding(8, 0)]] RWByteAddressBuffer g_counters[];
 [[vk::binding(9, 0)]] RWByteAddressBuffer g_visible[];
+#endif
 
 [shader("compute")][numthreads(64, 1, 1)] void csMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     uint index = dispatchThreadId.x;

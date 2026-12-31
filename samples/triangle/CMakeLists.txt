@@ -3,7 +3,7 @@ spes_compile_slang(spes_sample_triangle_shaders
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 
 add_executable(spes_sample_triangle main.cpp)
-target_link_libraries(spes_sample_triangle PRIVATE spes::core spes::platform spes::rhi_vulkan spes::render)
+target_link_libraries(spes_sample_triangle PRIVATE spes::core spes::platform spes::rhi_backend spes::render)
 add_dependencies(spes_sample_triangle spes_sample_triangle_shaders)
 target_compile_definitions(spes_sample_triangle PRIVATE
     "SPES_SAMPLE_SHADER_DIR=\"${CMAKE_CURRENT_BINARY_DIR}/shaders\"")

@@ -62,6 +62,14 @@
       }
     },
     {
+      "name": "macos-metal-debug",
+      "displayName": "macOS Metal Debug",
+      "inherits": "base",
+      "generator": "Ninja",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
       "name": "windows-msvc",
       "displayName": "Windows MSVC",
       "inherits": "base",
@@ -76,6 +84,7 @@
     { "name": "linux-clang-release", "configurePreset": "linux-clang-release" },
     { "name": "linux-gcc-asan", "configurePreset": "linux-gcc-asan" },
     { "name": "linux-gcc-tsan", "configurePreset": "linux-gcc-tsan" },
+    { "name": "macos-metal-debug", "configurePreset": "macos-metal-debug" },
     { "name": "windows-msvc-debug", "configurePreset": "windows-msvc", "configuration": "Debug" },
     { "name": "windows-msvc-release", "configurePreset": "windows-msvc", "configuration": "Release" }
   ],
@@ -108,6 +117,11 @@
     {
       "name": "linux-gcc-tsan",
       "configurePreset": "linux-gcc-tsan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "macos-metal-debug",
+      "configurePreset": "macos-metal-debug",
       "output": { "outputOnFailure": true }
     },
     {

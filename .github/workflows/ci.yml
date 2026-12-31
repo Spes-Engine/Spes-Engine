@@ -108,6 +108,26 @@ jobs:
           SPES_REQUIRE_GPU: ${{ runner.os == 'Linux' && '1' || '' }}
         run: ctest --preset ${{ matrix.preset }}
 
+  macos-metal:
+    name: macOS Metal Debug
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Configure
+        run: cmake --preset macos-metal-debug -DSPES_WARNINGS_AS_ERRORS=ON -DSPES_REQUIRE_SLANG=ON
+
+      - name: Build
+        run: cmake --build --preset macos-metal-debug
+
+      # The macOS runner normally exposes a Metal 3 device; if it does not, the GPU tests skip with a
+      # logged reason (SPES_REQUIRE_GPU is intentionally not set on macOS).
+      - name: Test
+        run: ctest --preset macos-metal-debug --output-on-failure
+
   sanitizers:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -150,11 +170,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
+      # The runner image already provides cmdline-tools and accepts SDK licenses; setup-android@v3
+      # fails on current images because it tries to install the removed legacy "tools" package.
       - name: Install Android SDK components
         run: |
-          sdkmanager --install \
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "${SDKMANAGER}" --licenses > /dev/null
+          "${SDKMANAGER}" --install \
             "platforms;android-35" \
             "build-tools;35.0.0" \
             "ndk;${ANDROID_NDK_VERSION}" \

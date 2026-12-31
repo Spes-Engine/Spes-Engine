@@ -3,6 +3,7 @@
 
 #include "tonemap_common.slang"
 
+#ifndef SPES_METAL
 struct FrameConstants {
     float4 viewProjCols[4];
     float4 invViewProjCols[4];
@@ -24,6 +25,7 @@ struct FrameConstants {
     uint skySamplerIndex;
     uint pad[3];
 };
+#endif
 
 struct PushConstants {
     uint hdrTextureIndex;
@@ -34,8 +36,11 @@ struct PushConstants {
 
 [[vk::push_constant]] PushConstants g_pc;
 
+#include "spes_bindless.slang"
+#ifndef SPES_METAL
 [[vk::binding(0, 0)]] Texture2D g_textures[];
 [[vk::binding(1, 0)]] SamplerState g_samplers[];
+#endif
 
 struct VSOutput {
     float4 position : SV_Position;

@@ -64,22 +64,6 @@ std::vector<f32> readHdr(Device& device, BufferHandle readback, usize bytes) {
     return pixels;
 }
 
-std::vector<u32> loadSpirvCode(const std::string& path) {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    REQUIRE_MESSAGE(file.good(), "cannot open " << path);
-    const std::streamsize fileSize = file.tellg();
-    REQUIRE(fileSize > 0);
-    std::vector<u32> code(static_cast<usize>(fileSize) / sizeof(u32));
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(code.data()), fileSize);
-    return code;
-}
-
-ShaderHandle loadSpirv(Device& device, const std::string& path) {
-    const std::vector<u32> code = loadSpirvCode(path);
-    return require(device.createShader({.code = code.data(), .codeSizeBytes = code.size() * sizeof(u32)}));
-}
-
 void runGraph(Device& device, RenderGraph& graph) {
     std::unique_ptr<CommandList> commands = require(device.createCommandList());
     commands->begin();
@@ -355,7 +339,7 @@ TEST_CASE("compute dispatch and dispatchIndirect round-trip through a storage bu
     }
     Device& device = *fixture.device;
     const ShaderHandle shader =
-        loadSpirv(device, std::string(SPES_GPU_TEST_SHADER_DIR) + "/compute_roundtrip.spv");
+        loadShader(device, std::string(SPES_GPU_TEST_SHADER_DIR) + "/compute_roundtrip");
     const PipelineHandle pipeline = require(device.createComputePipeline({.computeShader = shader,
                                                                           .entry = "main",
                                                                           .pushConstantBytes = 16,
@@ -431,8 +415,8 @@ TEST_CASE("indirect draw uses a command buffer written by compute") {
     }
     Device& device = *fixture.device;
     const ShaderHandle csShader =
-        loadSpirv(device, std::string(SPES_GPU_TEST_SHADER_DIR) + "/write_indirect.spv");
-    const ShaderHandle gfxShader = loadSpirv(device, std::string(SPES_GPU_TEST_SHADER_DIR) + "/triangle.spv");
+        loadShader(device, std::string(SPES_GPU_TEST_SHADER_DIR) + "/write_indirect");
+    const ShaderHandle gfxShader = loadShader(device, std::string(SPES_GPU_TEST_SHADER_DIR) + "/triangle");
     const PipelineHandle csPipeline = require(
         device.createComputePipeline({.computeShader = csShader, .entry = "main", .pushConstantBytes = 16}));
 

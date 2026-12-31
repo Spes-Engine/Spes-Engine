@@ -10,8 +10,11 @@ struct PushConstants {
 
 [[vk::push_constant]] PushConstants g_pc;
 
+#include "../../../engine/render/shaders/spes_bindless.slang"
+#ifndef SPES_METAL
 [[vk::binding(1, 0)]] SamplerState g_samplers[];
 [[vk::binding(2, 0)]] TextureCube g_cubes[];
+#endif
 
 struct VSOutput {
     float4 position : SV_Position;

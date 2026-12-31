@@ -37,13 +37,12 @@ public:
     Result<void> prepare(ImDrawData* drawData, rhi::CommandList& commands);
     void draw(rhi::CommandList& commands);
 
-    ImguiRenderer(rhi::Device& device, rhi::Format backbufferFormat);
+    ImguiRenderer(rhi::Device& device);
 
 private:
     bool ensureBuffers(usize vertexBytes, usize indexBytes);
 
     rhi::Device& m_device;
-    rhi::Format m_backbufferFormat;
     rhi::ShaderHandle m_shader;
     rhi::PipelineHandle m_pipeline;
     rhi::SamplerHandle m_sampler;

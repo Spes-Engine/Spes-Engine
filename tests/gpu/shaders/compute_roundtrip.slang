@@ -8,7 +8,12 @@ struct PushConstants {
 };
 
 [[vk::push_constant]] PushConstants g_pc;
+
+#include "../../../engine/render/shaders/spes_bindless.slang"
+
+#ifndef SPES_METAL
 [[vk::binding(6, 0)]] RWStructuredBuffer<uint> g_values[];
+#endif
 
 [shader("compute")][numthreads(64, 1, 1)] void csMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     uint index = dispatchThreadId.x;

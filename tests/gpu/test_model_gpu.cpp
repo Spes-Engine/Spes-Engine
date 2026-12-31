@@ -50,18 +50,6 @@ struct TempDir {
     std::string path;
 };
 
-std::vector<u32> loadSpirv(const std::string& path) {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    REQUIRE_MESSAGE(file.good(), "cannot open " << path);
-    const std::streamsize size = file.tellg();
-    REQUIRE(size > 0);
-    REQUIRE(size % 4 == 0);
-    std::vector<u32> code(static_cast<usize>(size) / sizeof(u32));
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(code.data()), size);
-    return code;
-}
-
 }  // namespace
 
 #if SPES_HAVE_TEST_SHADERS
@@ -89,9 +77,7 @@ TEST_CASE("imported gltf model renders a textured pixel") {
     CHECK(loaded.instances[0].mesh.indexCount == 6);
     CHECK(loaded.instances[0].textureIndex != kInvalidBindlessIndex);
 
-    const std::vector<u32> code = loadSpirv(std::string(SPES_GPU_TEST_SHADER_DIR) + "/mesh.spv");
-    const ShaderHandle shader =
-        require(device.createShader({.code = code.data(), .codeSizeBytes = code.size() * sizeof(u32)}));
+    const ShaderHandle shader = loadShader(device, std::string(SPES_GPU_TEST_SHADER_DIR) + "/mesh");
     GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.vertexShader = shader;
     pipelineDesc.fragmentShader = shader;

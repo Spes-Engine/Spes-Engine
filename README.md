@@ -212,11 +212,15 @@ See `docs/android.md`. CI builds the debug APK and uploads it as an artifact; **
 untested by the test machines** unless the owner confirms otherwise.
 
 #### 0.15.0: macOS and Metal
-- [ ] Metal backend implementing the RHI (MoltenVK is not used)
-- [ ] Descriptor model adapted from the bindless Vulkan design (argument buffers)
-- [ ] Platform layer hardened for macOS (Retina scaling, Cocoa events)
-- [ ] CI builds and runs the macOS samples where a runner supports it
-- [ ] Requires a Mac for testing: delivered as "builds, untested on hardware" unless tested
+- [x] Metal backend implementing the RHI (MoltenVK is not used)
+- [x] Descriptor model adapted from the bindless Vulkan design (argument buffers)
+- [x] Platform layer hardened for macOS (Retina scaling, Cocoa events)
+- [x] CI builds and runs the macOS samples where a runner supports it
+- [x] Requires a Mac for testing: delivered as "builds, untested on hardware" unless tested
+
+Hardware status: the macOS build and Metal GPU tests are verified by the GitHub Actions `macos-latest`
+job only; **the Metal backend has not been run on a Mac by the test machines**. Use `cmake --preset
+macos-metal-debug` and the checklist in `HANDOFF-v0.15.0.md` §5.G on real hardware. See `docs/metal.md`.
 
 #### Milestone 2 done when
 - The cube and PBR samples run on Windows, Linux, Android, and macOS (with the caveats above stated in the release notes)

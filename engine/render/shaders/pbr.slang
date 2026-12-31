@@ -5,6 +5,7 @@
 static const float kPi = 3.14159265359f;
 static const uint kInvalidIndex = 0xFFFFFFFFu;
 
+#ifndef SPES_METAL
 struct FrameConstants {
     float4 viewProjCols[4];
     float4 invViewProjCols[4];
@@ -28,7 +29,9 @@ struct FrameConstants {
     uint skySamplerIndex;
     uint pad[3];
 };
+#endif
 
+#ifndef SPES_METAL
 struct MaterialData {
     float4 baseColorFactor;         // rgb = linear base color, a = alphaCutoff
     float4 emissiveFactorStrength;  // rgb = linear emissive, a = occlusionStrength
@@ -40,8 +43,10 @@ struct MaterialData {
     uint pad[3];
     float4 params;  // x = metallicFactor, y = roughnessFactor, z = normalScale, w = samplerIndex
 };
+#endif
 
 // GPU instance layout (std430, 96 bytes), matching GpuInstance in spes/render/gpu_instances.h.
+#ifndef SPES_METAL
 struct GpuInstance {
     float4 modelCols[4];
     float4 boundingSphere;  // xyz = world-space center, w = radius
@@ -50,6 +55,7 @@ struct GpuInstance {
     uint flags;
     uint pad;
 };
+#endif
 
 struct PushConstants {
     float4 modelCols[4];
@@ -63,6 +69,8 @@ struct PushConstants {
 
 [[vk::push_constant]] PushConstants g_pc;
 
+#include "spes_bindless.slang"
+#ifndef SPES_METAL
 [[vk::binding(0, 0)]] Texture2D g_textures[];
 [[vk::binding(1, 0)]] SamplerState g_samplers[];
 [[vk::binding(2, 0)]] TextureCube g_cubes[];
@@ -70,6 +78,7 @@ struct PushConstants {
 [[vk::binding(4, 0)]] StructuredBuffer<MaterialData> g_materials[];
 [[vk::binding(5, 0)]] Texture2DArray g_shadowArrays[];
 [[vk::binding(6, 0)]] StructuredBuffer<GpuInstance> g_instances[];
+#endif
 
 struct VSOutput {
     float4 position : SV_Position;

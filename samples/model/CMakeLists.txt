@@ -3,7 +3,7 @@ spes_compile_slang(spes_sample_model_shaders
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 
 add_executable(spes_sample_model main.cpp)
-target_link_libraries(spes_sample_model PRIVATE spes::core spes::math spes::platform spes::rhi_vulkan
+target_link_libraries(spes_sample_model PRIVATE spes::core spes::math spes::platform spes::rhi_backend
     spes::render spes::assets)
 add_dependencies(spes_sample_model spes_sample_model_shaders)
 target_compile_definitions(spes_sample_model PRIVATE

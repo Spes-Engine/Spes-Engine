@@ -1,5 +1,5 @@
 add_executable(spes_sample_pbr main.cpp)
-target_link_libraries(spes_sample_pbr PRIVATE spes::core spes::math spes::platform spes::rhi_vulkan
+target_link_libraries(spes_sample_pbr PRIVATE spes::core spes::math spes::platform spes::rhi_backend
     spes::render spes::assets)
 spes_apply_test_options(spes_sample_pbr)
 set_target_properties(spes_sample_pbr PROPERTIES FOLDER "samples")

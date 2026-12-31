@@ -17,16 +17,18 @@ ALLOWED_DEPENDENCIES = {
     "platform": {"core", "math"},
     "rhi": {"core", "math"},
     "rhi_vulkan": {"core", "math", "rhi"},
+    "rhi_metal": {"core", "math", "rhi"},
+    "rhi_backend": {"core", "math", "rhi", "rhi_vulkan", "rhi_metal"},
     "shader": {"core"},
     "assets": {"core", "math", "platform"},
     "scene": {"core", "math", "platform"},
     "render": {"core", "math", "rhi", "assets", "shader"},
     "runtime": {"core", "math", "platform", "rhi", "render", "assets", "scene"},
     "capi": {"core", "math", "platform", "rhi", "render", "assets", "scene", "runtime"},
-    "editor": {"core", "math", "platform", "rhi", "rhi_vulkan", "render", "assets", "scene", "runtime", "shader"},
+    "editor": {"core", "math", "platform", "rhi", "rhi_backend", "rhi_vulkan", "render", "assets", "scene", "runtime", "shader"},
 }
 
-SOURCE_SUFFIXES = {".h", ".hpp", ".inl", ".cpp", ".cc", ".cxx", ".in"}
+SOURCE_SUFFIXES = {".h", ".hpp", ".inl", ".cpp", ".cc", ".cxx", ".mm", ".in"}
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]spes/([A-Za-z0-9_]+)/')
 
 

@@ -68,6 +68,8 @@ Result<VkSurfaceKHR> createPlatformSurface(VkInstance instance, const NativeWind
 #endif
         break;
     }
+    case NativeWindowKind::Cocoa:
+        return makeError(ErrorCode::Unsupported, "Cocoa windows require the Metal backend");
     case NativeWindowKind::Unknown:
         return makeError(ErrorCode::InvalidArgument, "the window has no native handle (kind is Unknown)");
     }

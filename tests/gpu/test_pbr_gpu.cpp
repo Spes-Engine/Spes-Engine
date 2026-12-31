@@ -260,16 +260,7 @@ TEST_CASE("an equirectangular HDR source converts to a cube with matching direct
                            .pixels = equirect.data()};
     IblEnvironment env = require(buildIblEnvironment(device, source, brdfLut, allocator));
 
-    const std::string path = std::string(SPES_GPU_TEST_SHADER_DIR) + "/cube_sample.spv";
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    REQUIRE_MESSAGE(file.good(), "cannot open " << path);
-    const std::streamsize fileSize = file.tellg();
-    REQUIRE(fileSize > 0);
-    std::vector<u32> code(static_cast<usize>(fileSize) / sizeof(u32));
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(code.data()), fileSize);
-    const ShaderHandle shader =
-        require(device.createShader({.code = code.data(), .codeSizeBytes = code.size() * sizeof(u32)}));
+    const ShaderHandle shader = loadShader(device, std::string(SPES_GPU_TEST_SHADER_DIR) + "/cube_sample");
     GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.vertexShader = shader;
     pipelineDesc.vertexEntry = "vsFullscreen";

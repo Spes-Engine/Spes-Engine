@@ -244,12 +244,34 @@ produces a SPIR-V entry named `"main"` (regardless of the Slang function name â€
   destroy the old swapchain (and its `VkSurfaceKHR`) and create a new one â€” `resizeSwapchain()` cannot
   replace a lost `ANativeWindow`.
 
+## Metal backend (`engine/rhi_metal`)
+
+- Implemented with the system Metal framework (`MTLDevice`, `MTLCommandQueue`, `CAMetalLayer`), no
+  MoltenVK and no extra third-party dependency. Requires Metal 3 (`MTLGPUFamilyMetal3`); devices
+  without it return `ErrorCode::Unsupported` at `createMetalDevice()`. Mesh shading requires macOS 13+
+  (`DeviceInfo::meshShadersSupported`).
+- Public C++-only factory: `rhi_metal::createMetalDevice(const MetalDeviceDesc&)`. Samples and tests
+  select the backend through `rhi_backend::createDevice()` (Metal by default on macOS, Vulkan
+  elsewhere; `--backend=vulkan|metal` or `SPES_GPU_BACKEND` overrides where available).
+- Bindless set 0 maps to one `MTLArgumentBuffer` with the same binding numbers and field order as
+  `engine/render/shaders/spes_bindless.slang`, plus `useResource` residency declarations. Push constants
+  stay at `[[buffer(0)]]` and the bindless block at `[[buffer(1)]]`.
+- Resource state validation, undo logging, deferred destruction and frame-slot liveness match Vulkan,
+  but state transitions do not emit Metal barriers (Metal manages hazards itself). `submit()` is
+  synchronous like the Vulkan backend; presentation is asynchronous with `framesInFlight() == 2`.
+- Differences from Vulkan: `copyBufferToTexture` uses CPU `replaceRegion:` on shared upload buffers,
+  `copyTextureToBuffer` uses generated compute readback kernels, and `drawIndexedIndirectCount` uses
+  a compute compaction pass followed by one indirect indexed draw. Compute workgroup sizes come from
+  the `<stem>.workgroup` sidecar produced at compile time (`.metallib` does not store `[numthreads]`).
+- Window surfaces: Cocoa (`NativeWindowKind::Cocoa`, `window = NSWindow*`, obtained from SDL's
+  `SDL_PROP_WINDOW_COCOA_WINDOW_POINTER`). See `docs/metal.md` and `docs/platform.md`.
+
 ## Testing without a GPU
 
 The GPU tests run on any Vulkan 1.3 device, including the software driver Mesa lavapipe
-(`mesa-vulkan-drivers`). They render real images offscreen (clear colors, an interpolated triangle) and
-check the pixels, with validation enabled. Machines without a device skip these tests unless
-`SPES_REQUIRE_GPU=1` is set.
+(`mesa-vulkan-drivers`), or on a Metal 3 device on macOS. They render real images offscreen (clear
+colors, an interpolated triangle) and check the pixels, with validation enabled. Machines without a
+device skip these tests with a logged reason unless `SPES_REQUIRE_GPU=1` is set.
 
 Under AddressSanitizer, leak detection is turned off for the Vulkan tests only, because the software driver's
 worker threads are reported as leaks that are not ours.

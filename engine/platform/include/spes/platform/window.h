@@ -20,8 +20,9 @@ struct WindowId {
 //   X11:     display = Display*,  x11Window = the X11 Window id
 //   Wayland: display = wl_display*, window = wl_surface*
 //   Android: window = ANativeWindow*
+//   Cocoa:   window = NSWindow*
 // `type` is Unknown when the window has no native handle (for example with SDL's dummy video driver).
-enum class NativeWindowType : u8 { Unknown, Win32, X11, Wayland, Android };
+enum class NativeWindowType : u8 { Unknown, Win32, X11, Wayland, Android, Cocoa };
 
 struct NativeWindowHandle {
     NativeWindowType type = NativeWindowType::Unknown;
@@ -34,6 +35,7 @@ struct NativeWindowHandle {
 // resolution logic can be unit-tested on desktop without including any platform headers.
 struct NativeWindowProperties {
     void* androidWindow = nullptr;
+    void* cocoaWindow = nullptr;
     void* win32Hwnd = nullptr;
     void* win32Instance = nullptr;
     void* waylandSurface = nullptr;

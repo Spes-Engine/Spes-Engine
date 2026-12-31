@@ -14,8 +14,11 @@ struct PushConstants {
 
 [[vk::push_constant]] PushConstants g_pc;
 
+#include "spes_bindless.slang"
+#ifndef SPES_METAL
 [[vk::binding(0, 0)]] Texture2D g_textures[];
 [[vk::binding(1, 0)]] SamplerState g_samplers[];
+#endif
 
 struct VSOutput {
     float4 position : SV_Position;

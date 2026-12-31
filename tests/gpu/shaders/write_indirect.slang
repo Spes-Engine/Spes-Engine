@@ -10,8 +10,11 @@ struct PushConstants {
 
 [[vk::push_constant]] PushConstants g_pc;
 
+#include "../../../engine/render/shaders/spes_bindless.slang"
+#ifndef SPES_METAL
 [[vk::binding(7, 0)]] RWByteAddressBuffer g_commands[];
 [[vk::binding(8, 0)]] RWByteAddressBuffer g_counters[];
+#endif
 
 [shader("compute")][numthreads(1, 1, 1)] void csMain() {
     RWByteAddressBuffer commands = g_commands[NonUniformResourceIndex(g_pc.argsIndex)];

@@ -29,18 +29,6 @@ namespace {
 
 constexpr u32 kSize = 64;
 
-std::vector<u32> loadSpirv(const std::string& path) {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    REQUIRE_MESSAGE(file.good(), "cannot open " << path);
-    const std::streamsize size = file.tellg();
-    REQUIRE(size > 0);
-    REQUIRE(size % 4 == 0);
-    std::vector<u32> code(static_cast<usize>(size) / sizeof(u32));
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(code.data()), size);
-    return code;
-}
-
 void runGraph(Device& device, RenderGraph& graph) {
     std::unique_ptr<CommandList> commands = require(device.createCommandList());
     commands->begin();
@@ -92,9 +80,7 @@ TEST_CASE("textured cube with reverse-Z depth and overlapping quads render throu
     constexpr usize kBytes = static_cast<usize>(kSize) * kSize * 4;
     AllocatorResource resource(defaultAllocator());
 
-    const std::vector<u32> code = loadSpirv(std::string(SPES_GPU_TEST_SHADER_DIR) + "/mesh.spv");
-    const ShaderHandle shader =
-        require(device.createShader({.code = code.data(), .codeSizeBytes = code.size() * sizeof(u32)}));
+    const ShaderHandle shader = loadShader(device, std::string(SPES_GPU_TEST_SHADER_DIR) + "/mesh");
     GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.vertexShader = shader;
     pipelineDesc.fragmentShader = shader;
@@ -282,9 +268,7 @@ TEST_CASE("mip chain generated from a checkerboard approaches its average color"
     constexpr usize kBytes = static_cast<usize>(kSize) * kSize * 4;
     AllocatorResource resource(defaultAllocator());
 
-    const std::vector<u32> code = loadSpirv(std::string(SPES_GPU_TEST_SHADER_DIR) + "/mip.spv");
-    const ShaderHandle shader =
-        require(device.createShader({.code = code.data(), .codeSizeBytes = code.size() * sizeof(u32)}));
+    const ShaderHandle shader = loadShader(device, std::string(SPES_GPU_TEST_SHADER_DIR) + "/mip");
     GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.vertexShader = shader;
     pipelineDesc.fragmentShader = shader;

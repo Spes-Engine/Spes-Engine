@@ -2,6 +2,7 @@
 // bounding sphere against the six CPU-extracted clip-space planes (reverse-Z aware), then appends a
 // 20-byte DrawIndexedIndirectCommand and atomically increments the visible draw count.
 
+#ifndef SPES_METAL
 struct GpuInstance {
     float4 modelCols[4];
     float4 boundingSphere;  // xyz = world-space center, w = radius
@@ -10,13 +11,16 @@ struct GpuInstance {
     uint flags;
     uint pad;
 };
+#endif
 
+#ifndef SPES_METAL
 struct GpuMeshInfo {
     uint indexCount;
     uint firstIndex;
     int vertexOffset;
     uint pad;
 };
+#endif
 
 struct PushConstants {
     uint instanceCount;
@@ -30,10 +34,13 @@ struct PushConstants {
 
 [[vk::push_constant]] PushConstants g_pc;
 
+#include "spes_bindless.slang"
+#ifndef SPES_METAL
 [[vk::binding(6, 0)]] StructuredBuffer<GpuInstance> g_instances[];
 [[vk::binding(9, 0)]] StructuredBuffer<GpuMeshInfo> g_meshes[];
 [[vk::binding(7, 0)]] RWByteAddressBuffer g_commands[];
 [[vk::binding(8, 0)]] RWByteAddressBuffer g_counters[];
+#endif
 
 [shader("compute")][numthreads(64, 1, 1)] void csMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     uint index = dispatchThreadId.x;

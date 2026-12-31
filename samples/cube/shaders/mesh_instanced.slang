@@ -2,6 +2,7 @@
 // from the GPU instance buffer at SV_VulkanInstanceID (SPIR-V InstanceIndex, which includes the
 // indirect command's firstInstance); bindless resources come from set 0 (see docs/rhi.md).
 
+#ifndef SPES_METAL
 struct GpuInstance {
     float4 modelCols[4];
     float4 boundingSphere;  // xyz = world-space center, w = radius
@@ -10,6 +11,7 @@ struct GpuInstance {
     uint flags;
     uint pad;
 };
+#endif
 
 struct PushConstants {
     float4 viewProjCols[4];
@@ -20,9 +22,12 @@ struct PushConstants {
 
 [[vk::push_constant]] PushConstants g_pc;
 
+#include "../../../engine/render/shaders/spes_bindless.slang"
+#ifndef SPES_METAL
 [[vk::binding(0, 0)]] Texture2D g_textures[];
 [[vk::binding(1, 0)]] SamplerState g_samplers[];
 [[vk::binding(6, 0)]] StructuredBuffer<GpuInstance> g_instances[];
+#endif
 
 struct VSOutput {
     float4 position : SV_Position;

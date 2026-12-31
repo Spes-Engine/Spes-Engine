@@ -115,3 +115,16 @@ TEST_CASE("Android native window handle is resolved from synthetic properties") 
     CHECK(handle.display == nullptr);
     CHECK(handle.x11Window == 0);
 }
+
+TEST_CASE("Cocoa native window handle is resolved from synthetic properties") {
+    NativeWindowProperties properties;
+    CHECK(nativeHandleFromProperties(properties).type == NativeWindowType::Unknown);
+
+    void* fakeNsWindow = reinterpret_cast<void*>(0x4321);
+    properties.cocoaWindow = fakeNsWindow;
+    const NativeWindowHandle handle = nativeHandleFromProperties(properties);
+    CHECK(handle.type == NativeWindowType::Cocoa);
+    CHECK(handle.window == fakeNsWindow);
+    CHECK(handle.display == nullptr);
+    CHECK(handle.x11Window == 0);
+}

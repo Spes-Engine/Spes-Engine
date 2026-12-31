@@ -5,6 +5,7 @@
 // match PbrPushConstants so pbr.slang's fsMain (fragment stage of the mesh pipeline) finds
 // frameBufferIndex and materialBufferIndex at their expected offsets.
 
+#ifndef SPES_METAL
 struct GpuMeshletCandidate {
     float4 worldSphere;
     float4 worldCone;
@@ -17,6 +18,7 @@ struct GpuMeshletCandidate {
     uint pad1;
     uint pad2;
 };
+#endif
 
 struct TaskPayload {
     uint meshletIds[32];
@@ -45,9 +47,17 @@ struct PushConstants {
 
 [[vk::push_constant]] PushConstants g_pc;
 
+#include "spes_bindless.slang"
+#ifdef SPES_METAL
+#undef g_visible
+#define g_visible g_spesBindless.visibleRead
+#endif
+
+#ifndef SPES_METAL
 [[vk::binding(3, 0)]] StructuredBuffer<GpuMeshletCandidate> g_candidates[];
 [[vk::binding(4, 0)]] ByteAddressBuffer g_visible[];
 [[vk::binding(6, 0)]] ByteAddressBuffer g_counts[];
+#endif
 
 static groupshared TaskPayload s_payload;
 

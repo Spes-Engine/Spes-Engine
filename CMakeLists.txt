@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(SpesEngine
-    VERSION 0.14.0
+    VERSION 0.15.0
     DESCRIPTION "Spes Engine: an open-source, cross-platform game engine"
     LANGUAGES CXX)
 
@@ -14,6 +14,19 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+
+if(APPLE)
+    # The Metal backend uses Objective-C++ in .mm files, compiled with ARC.
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 20)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+    set(CMAKE_OBJCXX_EXTENSIONS OFF)
+    add_compile_definitions(SPES_METAL_SHADERS=1)
+    set(SPES_SHADER_EXT ".metallib")
+else()
+    set(SPES_SHADER_EXT ".spv")
+endif()
+add_compile_definitions(SPES_SHADER_EXT="${SPES_SHADER_EXT}")
 
 option(SPES_BUILD_TESTS "Build unit tests" ON)
 option(SPES_BUILD_TOOLS "Build command-line tools" ON)
