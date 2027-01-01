@@ -117,6 +117,10 @@ jobs:
       - name: Install Ninja
         run: brew install ninja
 
+      # GitHub's macOS runners ship Xcode without the on-demand Metal toolchain needed by xcrun metal.
+      - name: Install Metal Toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+
       - name: Configure
         run: cmake --preset macos-metal-debug -DSPES_WARNINGS_AS_ERRORS=ON -DSPES_REQUIRE_SLANG=ON
 
