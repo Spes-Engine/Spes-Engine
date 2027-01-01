@@ -703,8 +703,8 @@ int main(int argc, char** argv) {
                 const render::MeshletPath current = renderer->meshletPath();
                 render::MeshletPath next = render::MeshletPath::Auto;
                 if (current == render::MeshletPath::Auto) {
-                    next = device.info().meshShadersSupported ? render::MeshletPath::ForceMesh
-                                                              : render::MeshletPath::ForceFallback;
+                    next = render::autoMeshletPathUsable(device.info()) ? render::MeshletPath::ForceMesh
+                                                                        : render::MeshletPath::ForceFallback;
                 } else if (current == render::MeshletPath::ForceMesh) {
                     next = render::MeshletPath::ForceFallback;
                 }

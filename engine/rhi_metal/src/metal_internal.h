@@ -51,7 +51,7 @@ struct MetalShader {
 enum class PipelineKind : u8 { Graphics, Compute, Mesh };
 
 struct MetalPipeline {
-    void* object = nullptr;  // id<MTLRenderPipelineState> / id<MTLComputePipelineState>
+    void* object = nullptr;      // id<MTLRenderPipelineState> / id<MTLComputePipelineState>
     void* depthState = nullptr;  // id<MTLDepthStencilState> for graphics/mesh pipelines
     PipelineKind kind = PipelineKind::Graphics;
     u32 pushConstantBytes = 0;
@@ -215,13 +215,13 @@ private:
     MetalDeviceDesc m_desc;
     rhi::DeviceInfo m_info{};
 
-    void* m_device = nullptr;               // id<MTLDevice>
-    void* m_queue = nullptr;                // id<MTLCommandQueue>
-    void* m_argEncoder = nullptr;           // id<MTLArgumentEncoder>
-    void* m_indirectPrepPipeline = nullptr; // id<MTLComputePipelineState>
-    void* m_readbackPipelines[16] = {};     // id<MTLComputePipelineState>, indexed by rhi::Format
-    void* m_argBuffers[3] = {};             // id<MTLBuffer>, two frame slots + one offscreen slot
-    void* m_scratchBuffer = nullptr;        // id<MTLBuffer> for compacted indirect draws
+    void* m_device = nullptr;                // id<MTLDevice>
+    void* m_queue = nullptr;                 // id<MTLCommandQueue>
+    void* m_argEncoder = nullptr;            // id<MTLArgumentEncoder>
+    void* m_indirectPrepPipeline = nullptr;  // id<MTLComputePipelineState>
+    void* m_readbackPipelines[16] = {};      // id<MTLComputePipelineState>, indexed by rhi::Format
+    void* m_argBuffers[3] = {};              // id<MTLBuffer>, two frame slots + one offscreen slot
+    void* m_scratchBuffer = nullptr;         // id<MTLBuffer> for compacted indirect draws
     u32 m_scratchCapacity = 0;
 
     std::vector<void*> m_boundResources;  // non-owning, refreshed when the argument buffer is encoded
@@ -330,13 +330,13 @@ private:
     void endComputeEncoder();
 
     MetalDevice& m_device;
-    void* m_commandBuffer = nullptr;  // id<MTLCommandBuffer>
-    void* m_renderEncoder = nullptr;  // id<MTLRenderCommandEncoder>
-    void* m_computeEncoder = nullptr; // id<MTLComputeCommandEncoder>
-    void* m_blitEncoder = nullptr;    // id<MTLBlitCommandEncoder>
-    void* m_renderPass = nullptr;     // MTLRenderPassDescriptor*
-    void* m_viewport[6] = {};         // f32 x,y,w,h,minDepth,maxDepth
-    i32 m_scissor[4] = {};            // x,y,w,h
+    void* m_commandBuffer = nullptr;   // id<MTLCommandBuffer>
+    void* m_renderEncoder = nullptr;   // id<MTLRenderCommandEncoder>
+    void* m_computeEncoder = nullptr;  // id<MTLComputeCommandEncoder>
+    void* m_blitEncoder = nullptr;     // id<MTLBlitCommandEncoder>
+    void* m_renderPass = nullptr;      // MTLRenderPassDescriptor*
+    void* m_viewport[6] = {};          // f32 x,y,w,h,minDepth,maxDepth
+    i32 m_scissor[4] = {};             // x,y,w,h
 
     void* m_vertexBuffers[rhi::kMaxVertexBindings] = {};
     usize m_vertexOffsets[rhi::kMaxVertexBindings] = {};

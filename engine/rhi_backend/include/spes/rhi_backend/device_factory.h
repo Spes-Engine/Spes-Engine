@@ -29,8 +29,7 @@ inline Result<std::unique_ptr<rhi::Device>> createDevice(const DeviceOptions& op
     }
 #if SPES_PLATFORM_MACOS
     if (wantVulkan) {
-        return makeError(ErrorCode::Unsupported,
-                         "Vulkan is not available on macOS (MoltenVK is not used)");
+        return makeError(ErrorCode::Unsupported, "Vulkan is not available on macOS (MoltenVK is not used)");
     }
     rhi_metal::MetalDeviceDesc desc;
     desc.applicationName = options.applicationName;

@@ -67,6 +67,14 @@ struct PbrRendererDeleter {
 };
 using PbrRendererPtr = std::unique_ptr<PbrRenderer, PbrRendererDeleter>;
 
+// Lavapipe (Mesa's CPU Vulkan driver) advertises VK_EXT_mesh_shader, but its task/mesh payload
+// lowering does not deliver the per-workgroup payload indices, so the mesh-shader path renders
+// nothing there. Use the fallback indirect path by default on CPU devices; explicit ForceMesh
+// requests still go through the mesh pipeline.
+inline bool autoMeshletPathUsable(const rhi::DeviceInfo& info) {
+    return info.meshShadersSupported && info.type != rhi::DeviceType::Cpu;
+}
+
 class PbrRenderer {
 public:
     using Options = PbrRendererOptions;
@@ -122,13 +130,14 @@ public:
     //    vsMain/fsMain and the meshlet flat index buffer (inside the scene pass).
     //  - ForceMesh: drawMeshlets() runs meshlet_task.slang -> meshlet_mesh.slang (one mesh workgroup
     //    per visible meshlet) with pbr.slang's fsMain as the fragment stage (inside the scene pass).
-    // Auto resolves to ForceMesh when DeviceInfo::meshShadersSupported is true, ForceFallback
-    // otherwise. Creating with ForceMesh or switching to ForceMesh without device support fails
-    // with ErrorCode::Unsupported.
+    // Auto resolves to ForceMesh when autoMeshletPathUsable() is true, ForceFallback otherwise.
+    // Creating with ForceMesh or switching to ForceMesh without device support fails with
+    // ErrorCode::Unsupported.
     MeshletPath meshletPath() const { return m_options.meshletPath; }
     MeshletPath activeMeshletPath() const {
         if (m_options.meshletPath == MeshletPath::Auto) {
-            return m_device.info().meshShadersSupported ? MeshletPath::ForceMesh : MeshletPath::ForceFallback;
+            return autoMeshletPathUsable(m_device.info()) ? MeshletPath::ForceMesh
+                                                          : MeshletPath::ForceFallback;
         }
         return m_options.meshletPath;
     }

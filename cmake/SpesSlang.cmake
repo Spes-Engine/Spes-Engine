@@ -137,7 +137,7 @@ function(spes_compile_slang target)
                 OUTPUT "${output}"
                 COMMAND "${CMAKE_COMMAND}" -E make_directory "${ARG_OUTPUT_DIR}"
                 COMMAND "${SPES_SLANGC_EXECUTABLE}" "${sourceAbsolute}" -target metal -D SPES_METAL -o "${msl}"
-                COMMAND xcrun metal -sdk macosx -std=metal3.0 -o "${air}" "${msl}"
+                COMMAND xcrun metal -std=metal3.0 -o "${air}" "${msl}"
                 COMMAND xcrun metallib -o "${output}" "${air}"
                 DEPENDS "${sourceAbsolute}" ${extraDepends}
                 COMMENT "Slang: ${stem}.slang -> ${stem}.metallib"

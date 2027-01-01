@@ -47,7 +47,8 @@ bool bufferUsageAllows(rhi::BufferUsage usage, rhi::ResourceState state) {
     case rhi::ResourceState::ConstantBuffer:
         return rhi::hasFlag(usage, rhi::BufferUsage::Uniform);
     case rhi::ResourceState::ShaderRead:
-        return rhi::hasFlag(usage, rhi::BufferUsage::Storage) || rhi::hasFlag(usage, rhi::BufferUsage::Uniform);
+        return rhi::hasFlag(usage, rhi::BufferUsage::Storage) ||
+               rhi::hasFlag(usage, rhi::BufferUsage::Uniform);
     case rhi::ResourceState::ShaderWrite:
         return rhi::hasFlag(usage, rhi::BufferUsage::Storage);
     case rhi::ResourceState::IndirectArgument:
@@ -64,7 +65,8 @@ bool textureUsageAllows(rhi::TextureUsage usage, rhi::ResourceState state) {
     case rhi::ResourceState::CopyDest:
         return rhi::hasFlag(usage, rhi::TextureUsage::CopyDest);
     case rhi::ResourceState::ShaderRead:
-        return rhi::hasFlag(usage, rhi::TextureUsage::Sampled) || rhi::hasFlag(usage, rhi::TextureUsage::Storage);
+        return rhi::hasFlag(usage, rhi::TextureUsage::Sampled) ||
+               rhi::hasFlag(usage, rhi::TextureUsage::Storage);
     case rhi::ResourceState::ShaderWrite:
         return rhi::hasFlag(usage, rhi::TextureUsage::Storage);
     case rhi::ResourceState::RenderTarget:

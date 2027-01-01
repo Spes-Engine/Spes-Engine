@@ -4,7 +4,7 @@
 add_library(spes_rhi_metal STATIC
     src/metal_commands.mm
     src/metal_device.mm
-    src/metal_validation.cpp)
+    src/metal_validation.mm)
 add_library(spes::rhi_metal ALIAS spes_rhi_metal)
 
 target_include_directories(spes_rhi_metal PUBLIC
@@ -13,10 +13,8 @@ target_link_libraries(spes_rhi_metal PUBLIC
     spes::core spes::rhi
     "-framework Metal" "-framework Foundation" "-framework AppKit" "-framework QuartzCore")
 
-set_source_files_properties(src/metal_commands.mm src/metal_device.mm PROPERTIES
-    COMPILE_OPTIONS "-fobjc-arc")
-set_source_files_properties(src/metal_validation.cpp PROPERTIES
-    COMPILE_OPTIONS "-fno-exceptions;-fno-rtti")
+set_source_files_properties(src/metal_commands.mm src/metal_device.mm src/metal_validation.mm PROPERTIES
+    COMPILE_OPTIONS "-fobjc-arc;-fno-exceptions;-fno-rtti")
 
 target_compile_options(spes_rhi_metal PRIVATE -Wall -Wextra)
 if(SPES_WARNINGS_AS_ERRORS)

@@ -13,20 +13,24 @@
 
 namespace spes::gpu_test {
 
-inline bool envIsSet(const char* name) {
+inline std::string envString(const char* name) {
 #if defined(_WIN32)
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
-        return false;
+        return {};
     }
-    const bool set = value[0] != '\0';
+    std::string result(value, length);
     std::free(value);
-    return set;
+    return result;
 #else
     const char* value = std::getenv(name);
-    return value != nullptr && value[0] != '\0';
+    return value != nullptr ? std::string(value) : std::string();
 #endif
+}
+
+inline bool envIsSet(const char* name) {
+    return !envString(name).empty();
 }
 
 // Creates a device with validation enabled using the platform's default backend (Metal on macOS,
@@ -38,8 +42,9 @@ struct GpuFixture {
         rhi_backend::DeviceOptions options;
         options.applicationName = "spes gpu tests";
         options.enableValidation = true;
-        if (envIsSet("SPES_GPU_BACKEND")) {
-            options.backend = std::getenv("SPES_GPU_BACKEND");
+        const std::string backend = envString("SPES_GPU_BACKEND");
+        if (!backend.empty()) {
+            options.backend = backend.c_str();
         }
         Result<std::unique_ptr<rhi::Device>> result = rhi_backend::createDevice(options);
         if (result) {

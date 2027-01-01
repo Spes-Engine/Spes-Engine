@@ -4,7 +4,7 @@
 
 **Spes Engine** is an open-source, cross-platform game engine focused on realistic real-time graphics, fast iteration, and freedom for developers to choose their own language and workflow.
 
-**Status: pre-alpha foundation (v0.14.0).** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, the render graph, the glTF importer and content-addressed asset database exist and are tested on Windows and Linux; Android builds through the Vulkan backend and SDL3, with the cube sample packaged as an APK in CI (on-device behavior untested unless the owner tested it). `samples/cube` renders a lit, textured cube with depth testing and a fly camera (fixed orbit camera on Android), `samples/model` renders an imported glTF model, and `samples/pbr` renders PBR materials under image-based lighting with cascaded sun shadows, bloom, HDR tonemapping and FXAA. This document describes where the project is headed and the decisions already made.
+**Status: pre-alpha foundation (v0.15.1).** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, the render graph, the glTF importer and content-addressed asset database exist and are tested on Windows and Linux; Android builds through the Vulkan backend and SDL3, with the cube sample packaged as an APK in CI (on-device behavior untested unless the owner tested it). `samples/cube` renders a lit, textured cube with depth testing and a fly camera (fixed orbit camera on Android), `samples/model` renders an imported glTF model, and `samples/pbr` renders PBR materials under image-based lighting with cascaded sun shadows, bloom, HDR tonemapping and FXAA. This document describes where the project is headed and the decisions already made.
 
 ---
 
@@ -218,9 +218,10 @@ untested by the test machines** unless the owner confirms otherwise.
 - [x] CI builds and runs the macOS samples where a runner supports it
 - [x] Requires a Mac for testing: delivered as "builds, untested on hardware" unless tested
 
-Hardware status: the macOS build and Metal GPU tests are verified by the GitHub Actions `macos-latest`
-job only; **the Metal backend has not been run on a Mac by the test machines**. Use `cmake --preset
-macos-metal-debug` and the checklist in `HANDOFF-v0.15.0.md` §5.G on real hardware. See `docs/metal.md`.
+Hardware status: for v0.15.1 the macOS build is unverified until the GitHub Actions `macos-latest`
+job runs on this commit (no Mac is available to the test machines); **the Metal backend has not been
+run on a Mac by anyone unless the owner confirms it.** Use `cmake --preset macos-metal-debug` and the
+checklist in `HANDOFF-v0.15.0.md` §5.G on real hardware. See `docs/metal.md`.
 
 #### Milestone 2 done when
 - The cube and PBR samples run on Windows, Linux, Android, and macOS (with the caveats above stated in the release notes)
@@ -228,10 +229,64 @@ macos-metal-debug` and the checklist in `HANDOFF-v0.15.0.md` §5.G on real hardw
 
 ### Milestone 3: Features and richer editor
 
-- [ ] Global illumination ladder (probes, screen-space, optional hardware ray tracing)
-- [ ] Visibility-buffer shading and clustered lighting
-- [ ] Physics integration, audio integration, animation
-- [ ] Improved editor: asset browser, material editing, undo/redo, scene saving
+**Goal:** the engine looks and behaves like a real engine: many lights, global illumination, physics, sound, animation, and an editor that can build a small game without hand-editing files.
+
+**Testing policy (applies to every release from here on):**
+- **Every GPU-dependent change is tested twice:** on **lavapipe** (software Vulkan, in CI on every push) and on a **real GPU** (the owner's test machine, run before the release is delivered). A release is not done when it only passes on lavapipe.
+- **Lavapipe is the correctness baseline, not the performance or feature baseline.** It proves the code is valid, validation-clean, and produces the same pixels as the reference; it says nothing about speed, and it may not expose ray tracing or other hardware features.
+- **Features a device doesn't expose** are tested where they exist and skipped with a logged reason elsewhere. `SPES_REQUIRE_<FEATURE>=1` turns a skip into a failure on the machine that should have it.
+- **Performance targets** (frame time at a named scene and resolution) are measured only on the real GPU and recorded in the release notes. They are not CI gates.
+- **Each release states which GPU it ran on** (model and driver), and which tests ran on lavapipe only.
+
+#### 0.16.0: Visibility-buffer shading and clustered lighting
+- [ ] Visibility buffer: triangle ID and barycentrics written in the geometry pass, material shading in a separate pass
+- [ ] Clustered light culling (view-space clusters, light lists in a storage buffer) in compute
+- [ ] Point and spot lights, in addition to the directional sun, with the same PBR model
+- [ ] Shading result matches the v0.9.0 forward path within a stated tolerance on the reference scene
+- [ ] Tests: the reference scene with 1, 64, and 1024 lights; zero validation errors on lavapipe and on the real GPU
+
+#### 0.17.0: Global illumination, tiers 0 and 1
+- [ ] Tier 0: baked lightmaps and probes, loaded from assets
+- [ ] Tier 1: dynamic probe GI (DDGI-style, irradiance and visibility probes updated on the GPU) plus screen-space effects
+- [ ] The tier is selected at runtime; tier 1 degrades to tier 0 on devices that can't run it
+- [ ] Tests: a closed box lit by a single bounce (the bounced light matches the analytic estimate within a stated tolerance); probe updates are deterministic
+- [ ] Real GPU: frame time at the reference scene recorded for each tier
+
+#### 0.18.0: Global illumination, tier 2: hardware ray tracing
+- [ ] Ray tracing pipeline or ray query (`VK_KHR_ray_query`) for reflections and shadows, selected at runtime
+- [ ] Acceleration structures built from the mesh assets, rebuilt when geometry changes
+- [ ] Falls back to the tier 1 path on devices without ray tracing
+- [ ] Tests on lavapipe: the ray query path matches the tier 1 result within a stated tolerance where lavapipe exposes the feature
+- [ ] **Real GPU required** for this release's ray tracing checks; the release is not done without them
+
+#### 0.19.0: Physics (Jolt)
+- [ ] Jolt Physics (MIT), pinned with a hash, integrated in a new `physics` module
+- [ ] Rigid bodies and colliders (box, sphere, capsule, mesh), synchronized with the ECS `Transform` in both directions
+- [ ] Fixed timestep, deterministic for the same inputs on the same platform
+- [ ] Tests (CPU only): a falling box settles on a plane within a tolerance; a sphere bounces with the expected restitution; the same inputs give the same state after N steps
+
+#### 0.20.0: Audio (miniaudio)
+- [ ] miniaudio (MIT, single header), pinned with a hash, in a new `audio` module
+- [ ] Playback of WAV and Ogg, 3D positioning with distance attenuation, mixing of concurrent sounds
+- [ ] Sound assets in the asset database (a new format version or a documented reuse of an existing one)
+- [ ] Tests: headless via miniaudio's null backend (CPU); a sound-device test runs locally and is skipped in CI with a logged reason
+
+#### 0.21.0: Animation
+- [ ] glTF skins and clip playback (joints, inverse bind matrices, linear and step interpolation)
+- [ ] Skinning on the GPU (vertex shader, joint matrices in a storage buffer)
+- [ ] Asset format bump for skinned meshes and animation clips, with the version policy from `docs/assets.md`
+- [ ] Tests: a tiny skinned fixture whose animated vertex positions match the reference at known times (CPU), plus a GPU pixel check on lavapipe and on the real GPU
+
+#### 0.22.0: Editor: asset browser, materials, undo, scene save
+- [ ] Asset browser backed by the asset database (list, import, drag into the scene)
+- [ ] Material editing for the PBR material fields, with live preview
+- [ ] Undo and redo for transform, material, and entity changes (command-based)
+- [ ] Scene save and load of the full ECS world, including the components from 0.19.0 to 0.21.0
+- [ ] Tests: undo/redo round trips on the CPU; the editor smoke test. The interactive feel needs a human to judge, and the release says so
+
+#### Milestone 3 done when
+- The PBR and editor samples run with the features above on Windows, Linux, and macOS where the platform allows, with the GPU caveats stated in each release
+- Every release's GPU claims are backed by a real-GPU run, with the GPU model recorded
 
 ### Milestone 4: C API and Rust
 

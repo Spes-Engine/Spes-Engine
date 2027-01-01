@@ -514,7 +514,12 @@ TEST_CASE("GPU meshlet culling, fallback indirect and mesh-shader paths match CP
                 scene.runPass(*fallbackRenderer, instances, MeshletPath::ForceFallback, true, awayCamera);
             checkMeshletPassMatchesCpu(device, instances, awayCamera, away, resource, false);
 
-            if (meshSupported) {
+            // Keep the culling and indirect-fallback checks on CPU devices and run the mesh-shader
+            // path checks only where autoMeshletPathUsable() says the driver can render them.
+            if (meshSupported && !autoMeshletPathUsable(device.info())) {
+                MESSAGE("skipped: mesh-shader path checks on CPU Vulkan driver (lavapipe task/mesh "
+                        "payload bug)");
+            } else if (meshSupported) {
                 CHECK(fallbackRenderer->activeMeshletPath() == MeshletPath::ForceFallback);
                 REQUIRE(fallbackRenderer->setMeshletPath(MeshletPath::ForceMesh));
                 CHECK(fallbackRenderer->activeMeshletPath() == MeshletPath::ForceMesh);
