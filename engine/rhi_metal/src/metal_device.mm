@@ -185,10 +185,21 @@ bool validateRenderTargets(const rhi::Format* colorFormats, u32 colorFormatCount
     return true;
 }
 
+MTLCullMode toMetalCull(rhi::CullMode mode) {
+    switch (mode) {
+    case rhi::CullMode::Front:
+        return MTLCullModeFront;
+    case rhi::CullMode::Back:
+        return MTLCullModeBack;
+    case rhi::CullMode::None:
+        return MTLCullModeNone;
+    }
+    return MTLCullModeNone;
+}
+
 void configureRenderPipeline(MTLRenderPipelineDescriptor* desc, const rhi::Format* colorFormats,
                              u32 colorFormatCount, rhi::Format depthFormat, bool depthTest, bool depthWrite,
-                             rhi::CompareOp depthCompare, bool blendEnable, rhi::CullMode cullMode,
-                             rhi::FrontFace frontFace) {
+                             bool blendEnable) {
     for (u32 i = 0; i < colorFormatCount; ++i) {
         MTLRenderPipelineColorAttachmentDescriptor* attachment = desc.colorAttachments[i];
         attachment.pixelFormat = toMetalFormat(colorFormats[i]);
@@ -201,19 +212,6 @@ void configureRenderPipeline(MTLRenderPipelineDescriptor* desc, const rhi::Forma
     desc.depthAttachmentPixelFormat = depthTest || depthWrite || depthFormat != rhi::Format::Undefined
                                           ? toMetalFormat(depthFormat)
                                           : MTLPixelFormatInvalid;
-    switch (cullMode) {
-    case rhi::CullMode::None:
-        desc.cullMode = MTLCullModeNone;
-        break;
-    case rhi::CullMode::Front:
-        desc.cullMode = MTLCullModeFront;
-        break;
-    case rhi::CullMode::Back:
-        desc.cullMode = MTLCullModeBack;
-        break;
-    }
-    desc.frontFaceWinding =
-        frontFace == rhi::FrontFace::Clockwise ? MTLWindingClockwise : MTLWindingCounterClockwise;
 }
 
 id<MTLDepthStencilState> makeDepthState(id<MTLDevice> device, bool depthTest, bool depthWrite,
@@ -409,7 +407,7 @@ bool MetalDevice::initialize() {
         // and this ParameterBlock to [[buffer(1)]].
         NSMutableArray<MTLArgumentDescriptor*>* descriptors = [NSMutableArray array];
         NSUInteger index = 0;
-        auto add = [&](MTLDataType dataType, MTLTextureType textureType, MTLBindingAccess access,
+        auto add = [&](MTLDataType dataType, MTLTextureType textureType, MTLArgumentAccess access,
                        NSUInteger count) {
             MTLArgumentDescriptor* descriptor = [MTLArgumentDescriptor argumentDescriptor];
             descriptor.dataType = dataType;
@@ -423,25 +421,25 @@ bool MetalDevice::initialize() {
             index += count;
         };
 
-        add(MTLDataTypeTexture, MTLTextureType2D, MTLBindingAccessReadOnly, kMetalTextures);
-        add(MTLDataTypeSampler, MTLTextureType2D, MTLBindingAccessReadOnly, kMetalSamplers);
-        add(MTLDataTypeTexture, MTLTextureTypeCube, MTLBindingAccessReadOnly, kMetalCubes);
-        add(MTLDataTypeTexture, MTLTextureType2DArray, MTLBindingAccessReadOnly, kMetalArrayTextures);
+        add(MTLDataTypeTexture, MTLTextureType2D, MTLArgumentAccessReadOnly, kMetalTextures);
+        add(MTLDataTypeSampler, MTLTextureType2D, MTLArgumentAccessReadOnly, kMetalSamplers);
+        add(MTLDataTypeTexture, MTLTextureTypeCube, MTLArgumentAccessReadOnly, kMetalCubes);
+        add(MTLDataTypeTexture, MTLTextureType2DArray, MTLArgumentAccessReadOnly, kMetalArrayTextures);
         // All 19 buffer arrays share the same storage-buffer slot pool (Vulkan bindings 3, 4, 6..9).
         for (u32 field = 0; field < 19; ++field) {
             const bool writable = (field == 11 || field == 13 || field == 17 || field == 18);
             add(MTLDataTypePointer, MTLTextureType2D,
-                writable ? MTLBindingAccessReadWrite : MTLBindingAccessReadOnly, kMetalBuffers);
+                writable ? MTLArgumentAccessReadWrite : MTLArgumentAccessReadOnly, kMetalBuffers);
         }
 
         id<MTLArgumentEncoder> encoder = [device newArgumentEncoderWithArguments:descriptors];
-        if (encoder == nil || encoder.length > 64 * 1024) {
+        if (encoder == nil || encoder.encodedLength > 64 * 1024) {
             SPES_LOG_ERROR(kLogCategory, "failed to create the bindless argument encoder");
             return false;
         }
         m_argEncoder = retainObjC(encoder);
         for (u32 i = 0; i < 3; ++i) {
-            id<MTLBuffer> buffer = [device newBufferWithLength:encoder.length
+            id<MTLBuffer> buffer = [device newBufferWithLength:encoder.encodedLength
                                                        options:MTLResourceStorageModeShared];
             if (buffer == nil) {
                 SPES_LOG_ERROR(kLogCategory, "failed to allocate the bindless argument buffer");
@@ -718,19 +716,19 @@ void MetalDevice::encodeArgumentBuffer(u32 slot) {
         };
 
         for (u32 i = 0; i < kMetalTextures; ++i) {
-            [encoder setTexture:textures[i] index:i];
+            [encoder setTexture:textures[i] atIndex:i];
             track(textures[i]);
         }
         for (u32 i = 0; i < kMetalSamplers; ++i) {
-            [encoder setSamplerState:samplers[i] index:kMetalTextures + i];
+            [encoder setSamplerState:samplers[i] atIndex:kMetalTextures + i];
         }
         for (u32 i = 0; i < kMetalCubes; ++i) {
-            [encoder setTexture:cubes[i] index:kMetalTextures + kMetalSamplers + i];
+            [encoder setTexture:cubes[i] atIndex:kMetalTextures + kMetalSamplers + i];
             track(cubes[i]);
         }
         const NSUInteger arrayBase = kMetalTextures + kMetalSamplers + kMetalCubes;
         for (u32 i = 0; i < kMetalArrayTextures; ++i) {
-            [encoder setTexture:arrays[i] index:arrayBase + i];
+            [encoder setTexture:arrays[i] atIndex:arrayBase + i];
             track(arrays[i]);
         }
         const NSUInteger bufferBase = arrayBase + kMetalArrayTextures;
@@ -746,14 +744,14 @@ void MetalDevice::encodeArgumentBuffer(u32 slot) {
 
 Result<rhi::BufferHandle> MetalDevice::createBuffer(const rhi::BufferDesc& desc) {
     if (desc.size == 0 || desc.usage == rhi::BufferUsage::None) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "buffer size must be positive and usage non-empty");
+        return makeError(ErrorCode::InvalidArgument, "buffer size must be positive and usage non-empty");
     }
     @autoreleasepool {
         MTLResourceOptions options = desc.memory == rhi::MemoryType::GpuOnly ? MTLResourceStorageModePrivate
                                                                              : MTLResourceStorageModeShared;
         id<MTLBuffer> buffer = [objc<id<MTLDevice>>(m_device) newBufferWithLength:desc.size options:options];
         if (buffer == nil || buffer.length < desc.size) {
-            return makeError(rhi::ErrorCode::OutOfMemory, "MTLBuffer allocation failed");
+            return makeError(ErrorCode::OutOfMemory, "MTLBuffer allocation failed");
         }
         if (desc.debugName != nullptr) {
             buffer.label = @(desc.debugName);
@@ -766,7 +764,7 @@ Result<rhi::BufferHandle> MetalDevice::createBuffer(const rhi::BufferDesc& desc)
             record.bindlessSlot = m_bufferSlots.allocate();
             if (record.bindlessSlot == rhi::kInvalidBindlessIndex) {
                 releaseObjC(record.object);
-                return makeError(rhi::ErrorCode::OutOfRange, "Metal storage buffer bindless slots are full");
+                return makeError(ErrorCode::OutOfRange, "Metal storage buffer bindless slots are full");
             }
             markBindlessDirty();
         }
@@ -810,28 +808,28 @@ void MetalDevice::invalidateBuffer(rhi::BufferHandle) {
 Result<rhi::TextureHandle> MetalDevice::createTexture(const rhi::TextureDesc& desc) {
     if (desc.width == 0 || desc.height == 0 || desc.format == rhi::Format::Undefined ||
         desc.format == rhi::Format::RGB32Float || desc.usage == rhi::TextureUsage::None) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "invalid texture description");
+        return makeError(ErrorCode::InvalidArgument, "invalid texture description");
     }
     const bool depth = rhi::isDepthFormat(desc.format);
     const u32 maxMips = rhi::fullMipLevels(desc.width, desc.height);
     if (desc.mipLevels == 0 || desc.mipLevels > maxMips) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "invalid texture mip level count");
+        return makeError(ErrorCode::InvalidArgument, "invalid texture mip level count");
     }
     if (desc.arrayLayers == 0 || desc.arrayLayers > 2048 || (desc.cube && desc.width != desc.height)) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "invalid texture array or cube dimensions");
+        return makeError(ErrorCode::InvalidArgument, "invalid texture array or cube dimensions");
     }
     if (desc.cube && desc.arrayLayers != 1 && desc.arrayLayers != 6) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "cube textures must have 1 or 6 layers");
+        return makeError(ErrorCode::InvalidArgument, "cube textures must have 1 or 6 layers");
     }
     if (depth && rhi::hasFlag(desc.usage, rhi::TextureUsage::RenderTarget)) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "depth textures cannot be color render targets");
+        return makeError(ErrorCode::InvalidArgument, "depth textures cannot be color render targets");
     }
     if (!depth && rhi::hasFlag(desc.usage, rhi::TextureUsage::DepthStencil)) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "color textures cannot be depth attachments");
+        return makeError(ErrorCode::InvalidArgument, "color textures cannot be depth attachments");
     }
     const MTLPixelFormat format = toMetalFormat(desc.format);
     if (format == MTLPixelFormatInvalid) {
-        return makeError(rhi::ErrorCode::Unsupported, "unsupported Metal texture format");
+        return makeError(ErrorCode::Unsupported, "unsupported Metal texture format");
     }
 
     @autoreleasepool {
@@ -858,17 +856,13 @@ Result<rhi::TextureHandle> MetalDevice::createTexture(const rhi::TextureDesc& de
             rhi::hasFlag(desc.usage, rhi::TextureUsage::CopyDest)) {
             usage |= MTLTextureUsageShaderWrite;
         }
-        if (rhi::hasFlag(desc.usage, rhi::TextureUsage::CopySource) &&
-            rhi::hasFlag(desc.usage, rhi::TextureUsage::CopyDest)) {
-            usage |= MTLTextureUsageGenerateMipmaps;
-        }
         td.usage = usage;
         td.storageMode = MTLStorageModePrivate;
         td.resourceOptions = MTLResourceStorageModePrivate;
 
         id<MTLTexture> texture = [objc<id<MTLDevice>>(m_device) newTextureWithDescriptor:td];
         if (texture == nil) {
-            return makeError(rhi::ErrorCode::OutOfMemory, "MTLTexture allocation failed");
+            return makeError(ErrorCode::OutOfMemory, "MTLTexture allocation failed");
         }
         if (desc.debugName != nullptr) {
             texture.label = @(desc.debugName);
@@ -885,7 +879,7 @@ Result<rhi::TextureHandle> MetalDevice::createTexture(const rhi::TextureDesc& de
             record.bindlessSlot = pool.allocate();
             if (record.bindlessSlot == rhi::kInvalidBindlessIndex) {
                 releaseObjC(record.object);
-                return makeError(rhi::ErrorCode::OutOfRange, "Metal sampled texture bindless slots are full");
+                return makeError(ErrorCode::OutOfRange, "Metal sampled texture bindless slots are full");
             }
             markBindlessDirty();
         }
@@ -941,7 +935,7 @@ Result<rhi::SamplerHandle> MetalDevice::createSampler(const rhi::SamplerDesc& de
         }
         id<MTLSamplerState> sampler = [objc<id<MTLDevice>>(m_device) newSamplerStateWithDescriptor:sd];
         if (sampler == nil) {
-            return makeError(rhi::ErrorCode::Unknown, "failed to create MTLSamplerState");
+            return makeError(ErrorCode::Unknown, "failed to create MTLSamplerState");
         }
         MetalSampler record;
         record.object = retainObjC(sampler);
@@ -949,7 +943,7 @@ Result<rhi::SamplerHandle> MetalDevice::createSampler(const rhi::SamplerDesc& de
         record.bindlessSlot = m_samplerSlots.allocate();
         if (record.bindlessSlot == rhi::kInvalidBindlessIndex) {
             releaseObjC(record.object);
-            return makeError(rhi::ErrorCode::OutOfRange, "Metal sampler bindless slots are full");
+            return makeError(ErrorCode::OutOfRange, "Metal sampler bindless slots are full");
         }
         markBindlessDirty();
         return m_samplers.add(std::move(record));
@@ -983,7 +977,7 @@ u32 MetalDevice::bindlessIndex(rhi::BufferHandle handle) const {
 
 Result<rhi::ShaderHandle> MetalDevice::createShader(const rhi::ShaderDesc& desc) {
     if (desc.code == nullptr || desc.codeSizeBytes == 0) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "shader module must be non-empty");
+        return makeError(ErrorCode::InvalidArgument, "shader module must be non-empty");
     }
     @autoreleasepool {
         NSError* error = nil;
@@ -994,7 +988,7 @@ Result<rhi::ShaderHandle> MetalDevice::createShader(const rhi::ShaderDesc& desc)
             SPES_LOG_ERROR(kLogCategory, "MTLLibrary creation failed for %s: %s",
                            desc.debugName != nullptr ? desc.debugName : "(unnamed)",
                            [[error localizedDescription] UTF8String]);
-            return makeError(rhi::ErrorCode::InvalidArgument, "failed to load .metallib");
+            return makeError(ErrorCode::InvalidArgument, "failed to load .metallib");
         }
         MetalShader record;
         record.object = retainObjC(library);
@@ -1020,20 +1014,20 @@ Result<rhi::PipelineHandle> MetalDevice::createGraphicsPipeline(const rhi::Graph
         desc.vertexAttributeCount > rhi::kMaxVertexAttributes ||
         desc.pushConstantBytes > rhi::kMaxPushConstantBytes || desc.pushConstantBytes % 4 != 0 ||
         !validateRenderTargets(desc.colorFormats, desc.colorFormatCount, desc.depthFormat)) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "invalid graphics pipeline description");
+        return makeError(ErrorCode::InvalidArgument, "invalid graphics pipeline description");
     }
     for (u32 i = 0; i < desc.vertexAttributeCount; ++i) {
         const rhi::VertexAttribute& attribute = desc.vertexAttributes[i];
         if (attribute.binding >= desc.vertexBindingCount ||
             toMetalVertexFormat(attribute.format) == MTLVertexFormatInvalid) {
-            return makeError(rhi::ErrorCode::InvalidArgument, "invalid vertex attribute");
+            return makeError(ErrorCode::InvalidArgument, "invalid vertex attribute");
         }
     }
 
     @autoreleasepool {
         MetalShader* vsRecord = m_shaders.get(desc.vertexShader);
         if (vsRecord == nullptr) {
-            return makeError(rhi::ErrorCode::InvalidArgument, "invalid vertex shader handle");
+            return makeError(ErrorCode::InvalidArgument, "invalid vertex shader handle");
         }
         id<MTLFunction> vs =
             resolveFunction(objc<id<MTLLibrary>>(vsRecord->object), desc.vertexEntry, "vsMain");
@@ -1041,20 +1035,19 @@ Result<rhi::PipelineHandle> MetalDevice::createGraphicsPipeline(const rhi::Graph
         if (desc.fragmentShader.isValid()) {
             MetalShader* fsRecord = m_shaders.get(desc.fragmentShader);
             if (fsRecord == nullptr) {
-                return makeError(rhi::ErrorCode::InvalidArgument, "invalid fragment shader handle");
+                return makeError(ErrorCode::InvalidArgument, "invalid fragment shader handle");
             }
             fs = resolveFunction(objc<id<MTLLibrary>>(fsRecord->object), desc.fragmentEntry, "fsMain");
         }
         if (vs == nil || (desc.colorFormatCount > 0 && fs == nil)) {
-            return makeError(rhi::ErrorCode::InvalidArgument, "graphics shader entry point not found");
+            return makeError(ErrorCode::InvalidArgument, "graphics shader entry point not found");
         }
 
         MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
         pd.vertexFunction = vs;
         pd.fragmentFunction = fs;
         configureRenderPipeline(pd, desc.colorFormats, desc.colorFormatCount, desc.depthFormat,
-                                desc.depthTest, desc.depthWrite, desc.depthCompare, desc.blendEnable,
-                                desc.cullMode, desc.frontFace);
+                                desc.depthTest, desc.depthWrite, desc.blendEnable);
 
         MTLVertexDescriptor* vd = [[MTLVertexDescriptor alloc] init];
         for (u32 i = 0; i < desc.vertexBindingCount; ++i) {
@@ -1083,7 +1076,7 @@ Result<rhi::PipelineHandle> MetalDevice::createGraphicsPipeline(const rhi::Graph
         if (pipeline == nil) {
             SPES_LOG_ERROR(kLogCategory, "MTLRenderPipelineState creation failed: %s",
                            [[error localizedDescription] UTF8String]);
-            return makeError(rhi::ErrorCode::InvalidArgument, "failed to create Metal graphics pipeline");
+            return makeError(ErrorCode::InvalidArgument, "failed to create Metal graphics pipeline");
         }
         MetalPipeline record;
         record.object = retainObjC(pipeline);
@@ -1092,6 +1085,9 @@ Result<rhi::PipelineHandle> MetalDevice::createGraphicsPipeline(const rhi::Graph
         record.kind = PipelineKind::Graphics;
         record.pushConstantBytes = desc.pushConstantBytes;
         record.topology = static_cast<u32>(toMetalTopology(desc.topology));
+        record.cullMode = static_cast<u32>(toMetalCull(desc.cullMode));
+        record.winding = static_cast<u32>(
+            desc.frontFace == rhi::FrontFace::Clockwise ? MTLWindingClockwise : MTLWindingCounterClockwise);
         record.serial = m_serial;
         return m_pipelines.add(std::move(record));
     }
@@ -1100,16 +1096,16 @@ Result<rhi::PipelineHandle> MetalDevice::createGraphicsPipeline(const rhi::Graph
 Result<rhi::PipelineHandle> MetalDevice::createComputePipeline(const rhi::ComputePipelineDesc& desc) {
     if (!desc.computeShader.isValid() || desc.entry == nullptr ||
         desc.pushConstantBytes > rhi::kMaxPushConstantBytes || desc.pushConstantBytes % 4 != 0) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "invalid compute pipeline description");
+        return makeError(ErrorCode::InvalidArgument, "invalid compute pipeline description");
     }
     @autoreleasepool {
         MetalShader* record = m_shaders.get(desc.computeShader);
         if (record == nullptr) {
-            return makeError(rhi::ErrorCode::InvalidArgument, "invalid compute shader handle");
+            return makeError(ErrorCode::InvalidArgument, "invalid compute shader handle");
         }
         id<MTLFunction> cs = resolveFunction(objc<id<MTLLibrary>>(record->object), desc.entry, "csMain");
         if (cs == nil) {
-            return makeError(rhi::ErrorCode::InvalidArgument, "compute shader entry point not found");
+            return makeError(ErrorCode::InvalidArgument, "compute shader entry point not found");
         }
         MTLComputePipelineDescriptor* pd = [[MTLComputePipelineDescriptor alloc] init];
         pd.computeFunction = cs;
@@ -1125,7 +1121,7 @@ Result<rhi::PipelineHandle> MetalDevice::createComputePipeline(const rhi::Comput
         if (pipeline == nil) {
             SPES_LOG_ERROR(kLogCategory, "MTLComputePipelineState creation failed: %s",
                            [[error localizedDescription] UTF8String]);
-            return makeError(rhi::ErrorCode::InvalidArgument, "failed to create Metal compute pipeline");
+            return makeError(ErrorCode::InvalidArgument, "failed to create Metal compute pipeline");
         }
         MetalPipeline pipelineRecord;
         pipelineRecord.object = retainObjC(pipeline);
@@ -1142,18 +1138,18 @@ Result<rhi::PipelineHandle> MetalDevice::createComputePipeline(const rhi::Comput
 
 Result<rhi::PipelineHandle> MetalDevice::createMeshPipeline(const rhi::MeshPipelineDesc& desc) {
     if (!m_info.meshShadersSupported) {
-        return makeError(rhi::ErrorCode::Unsupported, "Metal mesh shaders are not supported");
+        return makeError(ErrorCode::Unsupported, "Metal mesh shaders are not supported");
     }
     if (!desc.meshShader.isValid() || desc.meshEntry == nullptr ||
         (desc.colorFormatCount > 0 && !desc.fragmentShader.isValid()) ||
         desc.pushConstantBytes > rhi::kMaxPushConstantBytes || desc.pushConstantBytes % 4 != 0 ||
         !validateRenderTargets(desc.colorFormats, desc.colorFormatCount, desc.depthFormat)) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "invalid mesh pipeline description");
+        return makeError(ErrorCode::InvalidArgument, "invalid mesh pipeline description");
     }
     @autoreleasepool {
         MetalShader* msRecord = m_shaders.get(desc.meshShader);
         if (msRecord == nullptr) {
-            return makeError(rhi::ErrorCode::InvalidArgument, "invalid mesh shader handle");
+            return makeError(ErrorCode::InvalidArgument, "invalid mesh shader handle");
         }
         id<MTLFunction> ms =
             resolveFunction(objc<id<MTLLibrary>>(msRecord->object), desc.meshEntry, "msMain");
@@ -1161,7 +1157,7 @@ Result<rhi::PipelineHandle> MetalDevice::createMeshPipeline(const rhi::MeshPipel
         if (desc.taskShader.isValid()) {
             MetalShader* tsRecord = m_shaders.get(desc.taskShader);
             if (tsRecord == nullptr) {
-                return makeError(rhi::ErrorCode::InvalidArgument, "invalid task shader handle");
+                return makeError(ErrorCode::InvalidArgument, "invalid task shader handle");
             }
             ts = resolveFunction(objc<id<MTLLibrary>>(tsRecord->object), desc.taskEntry, "tsMain");
         }
@@ -1169,13 +1165,13 @@ Result<rhi::PipelineHandle> MetalDevice::createMeshPipeline(const rhi::MeshPipel
         if (desc.fragmentShader.isValid()) {
             MetalShader* fsRecord = m_shaders.get(desc.fragmentShader);
             if (fsRecord == nullptr) {
-                return makeError(rhi::ErrorCode::InvalidArgument, "invalid fragment shader handle");
+                return makeError(ErrorCode::InvalidArgument, "invalid fragment shader handle");
             }
             fs = resolveFunction(objc<id<MTLLibrary>>(fsRecord->object), desc.fragmentEntry, "fsMain");
         }
         if (ms == nil || (desc.taskShader.isValid() && ts == nil) ||
             (desc.colorFormatCount > 0 && fs == nil)) {
-            return makeError(rhi::ErrorCode::InvalidArgument, "mesh shader entry point not found");
+            return makeError(ErrorCode::InvalidArgument, "mesh shader entry point not found");
         }
         if (@available(macOS 13.0, *)) {
             MTLMeshRenderPipelineDescriptor* pd = [[MTLMeshRenderPipelineDescriptor alloc] init];
@@ -1185,18 +1181,20 @@ Result<rhi::PipelineHandle> MetalDevice::createMeshPipeline(const rhi::MeshPipel
             pd.requiredThreadsPerObjectThreadgroup = MTLSizeMake(32, 1, 1);
             pd.requiredThreadsPerMeshThreadgroup = MTLSizeMake(32, 1, 1);
             configureRenderPipeline(pd, desc.colorFormats, desc.colorFormatCount, desc.depthFormat,
-                                    desc.depthTest, desc.depthWrite, desc.depthCompare, desc.blendEnable,
-                                    desc.cullMode, desc.frontFace);
+                                    desc.depthTest, desc.depthWrite, desc.blendEnable);
             if (desc.debugName != nullptr) {
                 pd.label = @(desc.debugName);
             }
             NSError* error = nil;
             id<MTLRenderPipelineState> pipeline =
-                [objc<id<MTLDevice>>(m_device) newMeshRenderPipelineWithDescriptor:pd error:&error];
+                [objc<id<MTLDevice>>(m_device) newRenderPipelineStateWithMeshDescriptor:pd
+                                                                                options:MTLPipelineOptionNone
+                                                                             reflection:nil
+                                                                                  error:&error];
             if (pipeline == nil) {
                 SPES_LOG_ERROR(kLogCategory, "MTLMeshRenderPipelineState creation failed: %s",
                                [[error localizedDescription] UTF8String]);
-                return makeError(rhi::ErrorCode::InvalidArgument, "failed to create Metal mesh pipeline");
+                return makeError(ErrorCode::InvalidArgument, "failed to create Metal mesh pipeline");
             }
             MetalPipeline record;
             record.object = retainObjC(pipeline);
@@ -1204,12 +1202,16 @@ Result<rhi::PipelineHandle> MetalDevice::createMeshPipeline(const rhi::MeshPipel
                                                           desc.depthWrite, desc.depthCompare));
             record.kind = PipelineKind::Mesh;
             record.pushConstantBytes = desc.pushConstantBytes;
+            record.cullMode = static_cast<u32>(toMetalCull(desc.cullMode));
+            record.winding =
+                static_cast<u32>(desc.frontFace == rhi::FrontFace::Clockwise ? MTLWindingClockwise
+                                                                             : MTLWindingCounterClockwise);
             record.hasTaskStage = desc.taskShader.isValid();
             record.serial = m_serial;
             return m_pipelines.add(std::move(record));
         }
     }
-    return makeError(rhi::ErrorCode::Unsupported, "Metal mesh shaders need macOS 13 or newer");
+    return makeError(ErrorCode::Unsupported, "Metal mesh shaders need macOS 13 or newer");
 }
 
 void MetalDevice::destroyPipeline(rhi::PipelineHandle handle) {
@@ -1222,14 +1224,14 @@ void MetalDevice::destroyPipeline(rhi::PipelineHandle handle) {
     m_pipelines.remove(handle);
 }
 
-std::unique_ptr<rhi::CommandList> MetalDevice::createCommandList() {
+Result<std::unique_ptr<rhi::CommandList>> MetalDevice::createCommandList() {
     return std::make_unique<MetalCommandList>(*this);
 }
 
 Result<void> MetalDevice::commitCommands(MetalCommandList& list, void* drawable) {
     id<MTLCommandBuffer> cb = objc<id<MTLCommandBuffer>>(list.nativeCommandBuffer());
     if (cb == nil) {
-        return makeError(rhi::ErrorCode::InvalidState, "command list was not begun");
+        return makeError(ErrorCode::InvalidArgument, "command list was not begun");
     }
     list.finishRecording();
     const u32 slot = m_openFrameIndex;
@@ -1263,11 +1265,10 @@ Result<void> MetalDevice::commitCommands(MetalCommandList& list, void* drawable)
         std::memory_order_release);
     flushDeletions();
     if (list.hasRecordingErrors()) {
-        return makeError(rhi::ErrorCode::InvalidArgument,
-                         "the command list had recording errors (see the log)");
+        return makeError(ErrorCode::InvalidArgument, "the command list had recording errors (see the log)");
     }
     if (cb.status != MTLCommandBufferStatusCompleted) {
-        return makeError(rhi::ErrorCode::Unknown, "Metal command buffer did not complete");
+        return makeError(ErrorCode::Unknown, "Metal command buffer did not complete");
     }
     return {};
 }
@@ -1311,17 +1312,17 @@ void MetalDevice::configureSwapchainLayer(MetalSwapchain& swapchain) {
 Result<rhi::SwapchainHandle> MetalDevice::createSwapchain(const rhi::SwapchainDesc& desc) {
     if (desc.window.kind != rhi::NativeWindowKind::Cocoa || desc.window.window == nullptr ||
         desc.width == 0 || desc.height == 0) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "Metal needs a Cocoa NSWindow and a non-zero size");
+        return makeError(ErrorCode::InvalidArgument, "Metal needs a Cocoa NSWindow and a non-zero size");
     }
     @autoreleasepool {
         NSWindow* window = (__bridge NSWindow*)desc.window.window;
         NSView* contentView = window.contentView;
         if (contentView == nil) {
-            return makeError(rhi::ErrorCode::InvalidArgument, "NSWindow has no contentView");
+            return makeError(ErrorCode::InvalidArgument, "NSWindow has no contentView");
         }
         CAMetalLayer* layer = [CAMetalLayer layer];
         if (layer == nil) {
-            return makeError(rhi::ErrorCode::Unknown, "failed to create CAMetalLayer");
+            return makeError(ErrorCode::Unknown, "failed to create CAMetalLayer");
         }
         if (desc.debugName != nullptr) {
             layer.name = @(desc.debugName);
@@ -1357,13 +1358,13 @@ void MetalDevice::destroySwapchain(rhi::SwapchainHandle handle) {
 Result<void> MetalDevice::resizeSwapchain(rhi::SwapchainHandle handle, u32 width, u32 height) {
     MetalSwapchain* record = m_swapchains.get(handle);
     if (record == nullptr) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "invalid swapchain handle");
+        return makeError(ErrorCode::InvalidArgument, "invalid swapchain handle");
     }
     if (m_frameOpen) {
-        return makeError(rhi::ErrorCode::InvalidState, "cannot resize while a frame is open");
+        return makeError(ErrorCode::InvalidArgument, "cannot resize while a frame is open");
     }
     if (width == 0 || height == 0) {
-        return makeError(rhi::ErrorCode::OutOfRange, "swapchain size must be non-zero");
+        return makeError(ErrorCode::OutOfRange, "swapchain size must be non-zero");
     }
     record->width = width;
     record->height = height;
@@ -1386,24 +1387,24 @@ u32 MetalDevice::frameSlot() const {
 Result<rhi::TextureHandle> MetalDevice::beginFrame(rhi::SwapchainHandle handle) {
     MetalSwapchain* record = m_swapchains.get(handle);
     if (record == nullptr) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "invalid swapchain handle");
+        return makeError(ErrorCode::InvalidArgument, "invalid swapchain handle");
     }
     if (m_frameOpen) {
-        return makeError(rhi::ErrorCode::InvalidState, "a frame is already open");
+        return makeError(ErrorCode::InvalidArgument, "a frame is already open");
     }
     @autoreleasepool {
         CAMetalLayer* layer = objc<CAMetalLayer*>(record->layer);
         CGSize size = layer.drawableSize;
         if (size.width < 1.0 || size.height < 1.0 || static_cast<u32>(size.width) != record->width ||
             static_cast<u32>(size.height) != record->height) {
-            return makeError(rhi::ErrorCode::OutOfDate, "swapchain drawable size does not match");
+            return makeError(ErrorCode::OutOfDate, "swapchain drawable size does not match");
         }
         waitForFrameSlot(m_frameIndex);
         flushDeletions();
         id<CAMetalDrawable> drawable = [layer nextDrawable];
         if (drawable == nil) {
             signalFrameSlot(m_frameIndex, m_serial);
-            return makeError(rhi::ErrorCode::OutOfDate, "CAMetalLayer returned no drawable");
+            return makeError(ErrorCode::OutOfDate, "CAMetalLayer returned no drawable");
         }
         ++m_serial;
         MetalTexture backbuffer;
@@ -1425,7 +1426,7 @@ Result<rhi::TextureHandle> MetalDevice::beginFrame(rhi::SwapchainHandle handle) 
 
 Result<void> MetalDevice::endFrame(rhi::SwapchainHandle handle, rhi::CommandList& commands) {
     if (!m_frameOpen || m_openSwapchain != handle) {
-        return makeError(rhi::ErrorCode::InvalidState, "no matching frame is open");
+        return makeError(ErrorCode::InvalidArgument, "no matching frame is open");
     }
     void* drawable = m_openDrawable;
     void* backbufferTexture = m_textures.get(m_openBackbuffer)->object;
@@ -1444,11 +1445,11 @@ Result<std::unique_ptr<rhi::Device>> createMetalDevice(const MetalDeviceDesc& de
     if (@available(macOS 10.15, *)) {
         auto device = std::make_unique<MetalDevice>(desc);
         if (!device->initialize()) {
-            return makeError(rhi::ErrorCode::Unsupported, "Metal 3 device is not available");
+            return makeError(ErrorCode::Unsupported, "Metal 3 device is not available");
         }
         return std::unique_ptr<rhi::Device>(std::move(device));
     }
-    return makeError(rhi::ErrorCode::Unsupported, "Metal requires macOS 10.15 or newer");
+    return makeError(ErrorCode::Unsupported, "Metal requires macOS 10.15 or newer");
 }
 
 }  // namespace spes::rhi_metal

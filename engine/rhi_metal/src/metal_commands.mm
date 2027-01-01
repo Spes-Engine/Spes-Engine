@@ -115,7 +115,7 @@ void MetalCommandList::begin() {
 
 Result<void> MetalCommandList::end() {
     if (!m_recording) {
-        return makeError(rhi::ErrorCode::InvalidArgument, "end() called without a matching begin()");
+        return makeError(ErrorCode::InvalidArgument, "end() called without a matching begin()");
     }
     if (m_inRendering) {
         fail("endRendering() was not called before end()");
@@ -124,8 +124,7 @@ Result<void> MetalCommandList::end() {
     m_recording = false;
     if (m_errorCount > 0) {
         rollBackStates();  // this list will not run, so resources keep the states they had before it
-        return makeError(rhi::ErrorCode::InvalidArgument,
-                         "the command list had recording errors (see the log)");
+        return makeError(ErrorCode::InvalidArgument, "the command list had recording errors (see the log)");
     }
     m_undo.clear();
     return {};
@@ -155,27 +154,12 @@ void MetalCommandList::releaseEncoder() {
     id<MTLBlitCommandEncoder> blit = objc<id<MTLBlitCommandEncoder>>(m_blitEncoder);
     if (render != nil) {
         [render endEncoding];
-        if (render.error != nil) {
-            SPES_LOG_ERROR(kLogCategory, "Metal render encoder error: %s",
-                           [[render.error localizedDescription] UTF8String]);
-            m_device.recordDiagnosticError();
-        }
     }
     if (compute != nil) {
         [compute endEncoding];
-        if (compute.error != nil) {
-            SPES_LOG_ERROR(kLogCategory, "Metal compute encoder error: %s",
-                           [[compute.error localizedDescription] UTF8String]);
-            m_device.recordDiagnosticError();
-        }
     }
     if (blit != nil) {
         [blit endEncoding];
-        if (blit.error != nil) {
-            SPES_LOG_ERROR(kLogCategory, "Metal blit encoder error: %s",
-                           [[blit.error localizedDescription] UTF8String]);
-            m_device.recordDiagnosticError();
-        }
     }
     m_renderEncoder = nullptr;
     m_computeEncoder = nullptr;
@@ -199,11 +183,6 @@ void MetalCommandList::endComputeEncoder() {
     }
     id<MTLComputeCommandEncoder> encoder = objc<id<MTLComputeCommandEncoder>>(m_computeEncoder);
     [encoder endEncoding];
-    if (encoder.error != nil) {
-        SPES_LOG_ERROR(kLogCategory, "Metal compute encoder error: %s",
-                       [[encoder.error localizedDescription] UTF8String]);
-        m_device.recordDiagnosticError();
-    }
     m_computeEncoder = nullptr;
 }
 
@@ -222,32 +201,38 @@ void MetalCommandList::endBlitEncoder() {
     }
     id<MTLBlitCommandEncoder> encoder = objc<id<MTLBlitCommandEncoder>>(m_blitEncoder);
     [encoder endEncoding];
-    if (encoder.error != nil) {
-        SPES_LOG_ERROR(kLogCategory, "Metal blit encoder error: %s",
-                       [[encoder.error localizedDescription] UTF8String]);
-        m_device.recordDiagnosticError();
-    }
     m_blitEncoder = nullptr;
 }
 
-void MetalCommandList::ensureBindlessResidency(void* encoder) {
-    id<MTLCommandEncoder> commandEncoder = objc<id<MTLCommandEncoder>>(encoder);
+void MetalCommandList::ensureBindlessResidency(void* encoder, bool isCompute) {
+    // useResource:usage: is declared on the concrete compute and render encoder protocols, not on
+    // MTLCommandEncoder. Both encoders accept the same selector, so dispatch on the encoder kind.
+    id<MTLComputeCommandEncoder> compute = isCompute ? objc<id<MTLComputeCommandEncoder>>(encoder) : nil;
+    id<MTLRenderCommandEncoder> render = isCompute ? nil : objc<id<MTLRenderCommandEncoder>>(encoder);
     id<MTLBuffer> argBuffer = objc<id<MTLBuffer>>(m_device.argumentBuffer(m_device.argumentBufferSlot()));
     if (argBuffer != nil) {
-        [commandEncoder useResource:argBuffer usage:MTLResourceUsageRead];
+        if (isCompute) {
+            [compute useResource:argBuffer usage:MTLResourceUsageRead];
+        } else {
+            [render useResource:argBuffer usage:MTLResourceUsageRead];
+        }
     }
     for (void* resource : m_device.boundResources()) {
         id object = (__bridge id)resource;
         const MTLResourceUsage usage = [object conformsToProtocol:@protocol(MTLBuffer)]
                                            ? (MTLResourceUsageRead | MTLResourceUsageWrite)
                                            : MTLResourceUsageRead;
-        [commandEncoder useResource:object usage:usage];
+        if (isCompute) {
+            [compute useResource:object usage:usage];
+        } else {
+            [render useResource:object usage:usage];
+        }
     }
 }
 
 void MetalCommandList::applyBindings(void* encoder, bool isCompute) {
     id<MTLBuffer> argBuffer = objc<id<MTLBuffer>>(m_device.argumentBuffer(m_device.argumentBufferSlot()));
-    ensureBindlessResidency(encoder);
+    ensureBindlessResidency(encoder, isCompute);
     if (isCompute) {
         id<MTLComputeCommandEncoder> compute = objc<id<MTLComputeCommandEncoder>>(encoder);
         if (m_pushBytes > 0) {
@@ -394,7 +379,8 @@ void MetalCommandList::copyBufferToTexture(rhi::BufferHandle source, rhi::Textur
           mipmapLevel:mipLevel
                 slice:slice
             withBytes:data + bufferOffset
-          bytesPerRow:static_cast<NSUInteger>(width * rhi::formatSizeBytes(dst->desc.format))];
+          bytesPerRow:static_cast<NSUInteger>(width * rhi::formatSizeBytes(dst->desc.format))
+        bytesPerImage:0];
 }
 
 void MetalCommandList::copyTextureToBuffer(rhi::TextureHandle source, rhi::BufferHandle destination) {
@@ -434,11 +420,6 @@ void MetalCommandList::copyTextureToBuffer(rhi::TextureHandle source, rhi::Buffe
         [encoder dispatchThreads:MTLSizeMake(src->desc.width, src->desc.height, 1)
             threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
         [encoder endEncoding];
-        if (encoder.error != nil) {
-            SPES_LOG_ERROR(kLogCategory, "Metal readback encoder error: %s",
-                           [[encoder.error localizedDescription] UTF8String]);
-            m_device.recordDiagnosticError();
-        }
     }
 }
 
@@ -467,15 +448,9 @@ void MetalCommandList::generateMips(rhi::TextureHandle texture) {
     }
     releaseEncoder();
     @autoreleasepool {
-        id<MTLComputeCommandEncoder> encoder =
-            [objc<id<MTLCommandBuffer>>(m_commandBuffer) computeCommandEncoder];
+        id<MTLBlitCommandEncoder> encoder = [objc<id<MTLCommandBuffer>>(m_commandBuffer) blitCommandEncoder];
         [encoder generateMipmapsForTexture:objc<id<MTLTexture>>(record->object)];
         [encoder endEncoding];
-        if (encoder.error != nil) {
-            SPES_LOG_ERROR(kLogCategory, "Metal mipmap encoder error: %s",
-                           [[encoder.error localizedDescription] UTF8String]);
-            m_device.recordDiagnosticError();
-        }
     }
     m_undo.push_back({true, texture.index, texture.generation, record->state});
     record->state = rhi::ResourceState::ShaderRead;
@@ -612,11 +587,6 @@ void MetalCommandList::endRendering() {
     }
     id<MTLRenderCommandEncoder> encoder = objc<id<MTLRenderCommandEncoder>>(m_renderEncoder);
     [encoder endEncoding];
-    if (encoder.error != nil) {
-        SPES_LOG_ERROR(kLogCategory, "Metal render encoder error: %s",
-                       [[encoder.error localizedDescription] UTF8String]);
-        m_device.recordDiagnosticError();
-    }
     m_renderEncoder = nullptr;
     m_inRendering = false;
 }
@@ -649,6 +619,8 @@ void MetalCommandList::restartRenderEncoder() {
         if (m_boundPipeline->depthState != nullptr) {
             [encoder setDepthStencilState:objc<id<MTLDepthStencilState>>(m_boundPipeline->depthState)];
         }
+        [encoder setCullMode:static_cast<MTLCullMode>(m_boundPipeline->cullMode)];
+        [encoder setFrontFacingWinding:static_cast<MTLWinding>(m_boundPipeline->winding)];
         applyBindings(m_renderEncoder, false);
     }
     for (u32 slot = 0; slot < rhi::kMaxVertexBindings; ++slot) {
@@ -717,6 +689,8 @@ void MetalCommandList::bindPipeline(rhi::PipelineHandle pipeline) {
         if (record->depthState != nullptr) {
             [encoder setDepthStencilState:objc<id<MTLDepthStencilState>>(record->depthState)];
         }
+        [encoder setCullMode:static_cast<MTLCullMode>(record->cullMode)];
+        [encoder setFrontFacingWinding:static_cast<MTLWinding>(record->winding)];
     }
     m_boundPipeline = record;
 }
@@ -928,7 +902,9 @@ void MetalCommandList::drawMeshTasks(u32 groupsX, u32 groupsY, u32 groupsZ) {
                 threadsPerObjectThreadgroup:MTLSizeMake(32, 1, 1)
                   threadsPerMeshThreadgroup:MTLSizeMake(32, 1, 1)];
         } else {
-            [encoder drawMeshThreadgroups:groups threadsPerMeshThreadgroup:MTLSizeMake(32, 1, 1)];
+            [encoder drawMeshThreadgroups:groups
+                threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
+                  threadsPerMeshThreadgroup:MTLSizeMake(32, 1, 1)];
         }
     } else {
         fail("drawMeshTasks(): requires macOS 13 or newer");

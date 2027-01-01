@@ -62,6 +62,8 @@ struct MetalPipeline {
     u32 pushConstantBytes = 0;
     u32 threadGroupSize = 64;  // compute workgroup X size from [numthreads]
     u32 topology = 0;          // MTLPrimitiveType for graphics pipelines
+    u32 cullMode = 0;          // MTLCullMode; encoder state in Metal (not pipeline state)
+    u32 winding = 0;           // MTLWinding; encoder state in Metal (not pipeline state)
     bool hasTaskStage = false;
     u64 serial = 0;
 };
@@ -159,7 +161,7 @@ public:
     Result<rhi::PipelineHandle> createMeshPipeline(const rhi::MeshPipelineDesc& desc) override;
     void destroyPipeline(rhi::PipelineHandle pipeline) override;
 
-    std::unique_ptr<rhi::CommandList> createCommandList() override;
+    Result<std::unique_ptr<rhi::CommandList>> createCommandList() override;
     Result<void> submit(rhi::CommandList& commands) override;
     void waitIdle() override;
 
@@ -328,7 +330,7 @@ private:
     void releaseEncoder();
     void restartRenderEncoder();
     void applyBindings(void* encoder, bool isCompute);
-    void ensureBindlessResidency(void* encoder);
+    void ensureBindlessResidency(void* encoder, bool isCompute);
     void beginBlitEncoder();
     void endBlitEncoder();
     void beginComputeEncoder();
