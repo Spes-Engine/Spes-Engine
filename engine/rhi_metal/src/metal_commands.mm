@@ -113,7 +113,7 @@ void MetalCommandList::begin() {
     m_errorCount = 0;
 }
 
-rhi::Result<void> MetalCommandList::end() {
+Result<void> MetalCommandList::end() {
     if (!m_recording) {
         return makeError(rhi::ErrorCode::InvalidArgument, "end() called without a matching begin()");
     }

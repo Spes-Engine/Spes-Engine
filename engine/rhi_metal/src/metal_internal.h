@@ -136,42 +136,42 @@ public:
 
     const rhi::DeviceInfo& info() const override { return m_info; }
 
-    rhi::Result<rhi::BufferHandle> createBuffer(const rhi::BufferDesc& desc) override;
+    Result<rhi::BufferHandle> createBuffer(const rhi::BufferDesc& desc) override;
     void destroyBuffer(rhi::BufferHandle buffer) override;
     void* mapBuffer(rhi::BufferHandle buffer) override;
     void flushBuffer(rhi::BufferHandle buffer) override;
     void invalidateBuffer(rhi::BufferHandle buffer) override;
 
-    rhi::Result<rhi::TextureHandle> createTexture(const rhi::TextureDesc& desc) override;
+    Result<rhi::TextureHandle> createTexture(const rhi::TextureDesc& desc) override;
     void destroyTexture(rhi::TextureHandle texture) override;
 
-    rhi::Result<rhi::SamplerHandle> createSampler(const rhi::SamplerDesc& desc) override;
+    Result<rhi::SamplerHandle> createSampler(const rhi::SamplerDesc& desc) override;
     void destroySampler(rhi::SamplerHandle sampler) override;
     u32 bindlessIndex(rhi::TextureHandle texture) const override;
     u32 bindlessIndex(rhi::SamplerHandle sampler) const override;
     u32 bindlessIndex(rhi::BufferHandle buffer) const override;
 
-    rhi::Result<rhi::ShaderHandle> createShader(const rhi::ShaderDesc& desc) override;
+    Result<rhi::ShaderHandle> createShader(const rhi::ShaderDesc& desc) override;
     void destroyShader(rhi::ShaderHandle shader) override;
 
-    rhi::Result<rhi::PipelineHandle> createGraphicsPipeline(const rhi::GraphicsPipelineDesc& desc) override;
-    rhi::Result<rhi::PipelineHandle> createComputePipeline(const rhi::ComputePipelineDesc& desc) override;
-    rhi::Result<rhi::PipelineHandle> createMeshPipeline(const rhi::MeshPipelineDesc& desc) override;
+    Result<rhi::PipelineHandle> createGraphicsPipeline(const rhi::GraphicsPipelineDesc& desc) override;
+    Result<rhi::PipelineHandle> createComputePipeline(const rhi::ComputePipelineDesc& desc) override;
+    Result<rhi::PipelineHandle> createMeshPipeline(const rhi::MeshPipelineDesc& desc) override;
     void destroyPipeline(rhi::PipelineHandle pipeline) override;
 
     std::unique_ptr<rhi::CommandList> createCommandList() override;
-    rhi::Result<void> submit(rhi::CommandList& commands) override;
+    Result<void> submit(rhi::CommandList& commands) override;
     void waitIdle() override;
 
-    rhi::Result<rhi::SwapchainHandle> createSwapchain(const rhi::SwapchainDesc& desc) override;
+    Result<rhi::SwapchainHandle> createSwapchain(const rhi::SwapchainDesc& desc) override;
     void destroySwapchain(rhi::SwapchainHandle swapchain) override;
-    rhi::Result<void> resizeSwapchain(rhi::SwapchainHandle swapchain, u32 width, u32 height) override;
+    Result<void> resizeSwapchain(rhi::SwapchainHandle swapchain, u32 width, u32 height) override;
     rhi::SwapchainInfo swapchainInfo(rhi::SwapchainHandle swapchain) const override;
     u32 framesInFlight() const override { return 2; }
 
-    rhi::Result<rhi::TextureHandle> beginFrame(rhi::SwapchainHandle swapchain) override;
+    Result<rhi::TextureHandle> beginFrame(rhi::SwapchainHandle swapchain) override;
     u32 frameSlot() const override;
-    rhi::Result<void> endFrame(rhi::SwapchainHandle swapchain, rhi::CommandList& commands) override;
+    Result<void> endFrame(rhi::SwapchainHandle swapchain, rhi::CommandList& commands) override;
     u32 diagnosticErrorCount() const override { return m_diagnosticErrors.load(); }
 
     // ---- Internal API used by MetalCommandList -----------------------------------------------------
@@ -201,7 +201,7 @@ public:
     u32 argumentBufferSlot() const { return m_frameOpen ? m_openFrameIndex : 2; }
 
     // Commits a command buffer. `drawable` is non-null for a presentation frame.
-    rhi::Result<void> commitCommands(MetalCommandList& list, void* drawable);
+    Result<void> commitCommands(MetalCommandList& list, void* drawable);
     void retireBackbuffer(rhi::TextureHandle handle, void* texture);
 
 private:
@@ -276,7 +276,7 @@ public:
     ~MetalCommandList() override;
 
     void begin() override;
-    rhi::Result<void> end() override;
+    Result<void> end() override;
 
     void transition(rhi::BufferHandle buffer, rhi::ResourceState newState) override;
     void transition(rhi::TextureHandle texture, rhi::ResourceState newState) override;
@@ -340,7 +340,7 @@ private:
     void* m_computeEncoder = nullptr;  // id<MTLComputeCommandEncoder>
     void* m_blitEncoder = nullptr;     // id<MTLBlitCommandEncoder>
     void* m_renderPass = nullptr;      // MTLRenderPassDescriptor*
-    void* m_viewport[6] = {};          // f32 x,y,w,h,minDepth,maxDepth
+    f32 m_viewport[6] = {};            // x,y,w,h,minDepth,maxDepth
     i32 m_scissor[4] = {};             // x,y,w,h
 
     void* m_vertexBuffers[rhi::kMaxVertexBindings] = {};

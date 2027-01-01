@@ -4,7 +4,7 @@
 
 **Spes Engine** is an open-source, cross-platform game engine focused on realistic real-time graphics, fast iteration, and freedom for developers to choose their own language and workflow.
 
-**Status: pre-alpha foundation (v0.15.5).** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, the render graph, the glTF importer and content-addressed asset database exist and are tested on Windows and Linux; Android builds through the Vulkan backend and SDL3, with the cube sample packaged as an APK in CI (on-device behavior untested unless the owner tested it). `samples/cube` renders a lit, textured cube with depth testing and a fly camera (fixed orbit camera on Android), `samples/model` renders an imported glTF model, and `samples/pbr` renders PBR materials under image-based lighting with cascaded sun shadows, bloom, HDR tonemapping and FXAA. This document describes where the project is headed and the decisions already made.
+**Status: pre-alpha foundation (v0.15.6).** The `core` and `math` libraries, the job system, the platform layer (SDL3 window, input, filesystem, timing), the Vulkan RHI, the render graph, the glTF importer and content-addressed asset database exist and are tested on Windows and Linux; Android builds through the Vulkan backend and SDL3, with the cube sample packaged as an APK in CI (on-device behavior untested unless the owner tested it). `samples/cube` renders a lit, textured cube with depth testing and a fly camera (fixed orbit camera on Android), `samples/model` renders an imported glTF model, and `samples/pbr` renders PBR materials under image-based lighting with cascaded sun shadows, bloom, HDR tonemapping and FXAA. This document describes where the project is headed and the decisions already made.
 
 ---
 
@@ -218,7 +218,7 @@ untested by the test machines** unless the owner confirms otherwise.
 - [x] CI builds and runs the macOS samples where a runner supports it
 - [x] Requires a Mac for testing: delivered as "builds, untested on hardware" unless tested
 
-Hardware status: for v0.15.5 the macOS build is unverified until the GitHub Actions `macos-latest`
+Hardware status: for v0.15.6 the macOS build is unverified until the GitHub Actions `macos-latest`
 job runs on this commit (no Mac is available to the test machines); **the Metal backend has not been
 run on a Mac by anyone unless the owner confirms it.** Use `cmake --preset macos-metal-debug` and the
 checklist in `HANDOFF-v0.15.0.md` §5.G on real hardware. See `docs/metal.md`.

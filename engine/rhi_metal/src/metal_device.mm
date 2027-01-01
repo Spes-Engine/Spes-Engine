@@ -185,7 +185,7 @@ bool validateRenderTargets(const rhi::Format* colorFormats, u32 colorFormatCount
     return true;
 }
 
-void configureRenderPipeline(id<MTLRenderPipelineDescriptor> desc, const rhi::Format* colorFormats,
+void configureRenderPipeline(MTLRenderPipelineDescriptor* desc, const rhi::Format* colorFormats,
                              u32 colorFormatCount, rhi::Format depthFormat, bool depthTest, bool depthWrite,
                              rhi::CompareOp depthCompare, bool blendEnable, rhi::CullMode cullMode,
                              rhi::FrontFace frontFace) {
@@ -744,7 +744,7 @@ void MetalDevice::encodeArgumentBuffer(u32 slot) {
     }
 }
 
-rhi::Result<rhi::BufferHandle> MetalDevice::createBuffer(const rhi::BufferDesc& desc) {
+Result<rhi::BufferHandle> MetalDevice::createBuffer(const rhi::BufferDesc& desc) {
     if (desc.size == 0 || desc.usage == rhi::BufferUsage::None) {
         return makeError(rhi::ErrorCode::InvalidArgument, "buffer size must be positive and usage non-empty");
     }
@@ -807,7 +807,7 @@ void MetalDevice::invalidateBuffer(rhi::BufferHandle) {
     // Shared memory is coherent on macOS.
 }
 
-rhi::Result<rhi::TextureHandle> MetalDevice::createTexture(const rhi::TextureDesc& desc) {
+Result<rhi::TextureHandle> MetalDevice::createTexture(const rhi::TextureDesc& desc) {
     if (desc.width == 0 || desc.height == 0 || desc.format == rhi::Format::Undefined ||
         desc.format == rhi::Format::RGB32Float || desc.usage == rhi::TextureUsage::None) {
         return makeError(rhi::ErrorCode::InvalidArgument, "invalid texture description");
@@ -913,7 +913,7 @@ void MetalDevice::destroyTexture(rhi::TextureHandle handle) {
     m_textures.remove(handle);
 }
 
-rhi::Result<rhi::SamplerHandle> MetalDevice::createSampler(const rhi::SamplerDesc& desc) {
+Result<rhi::SamplerHandle> MetalDevice::createSampler(const rhi::SamplerDesc& desc) {
     @autoreleasepool {
         MTLSamplerDescriptor* sd = [[MTLSamplerDescriptor alloc] init];
         sd.minFilter = desc.minFilter == rhi::Filter::Nearest ? MTLSamplerMinMagFilterNearest
@@ -981,7 +981,7 @@ u32 MetalDevice::bindlessIndex(rhi::BufferHandle handle) const {
     return record != nullptr ? record->bindlessSlot : rhi::kInvalidBindlessIndex;
 }
 
-rhi::Result<rhi::ShaderHandle> MetalDevice::createShader(const rhi::ShaderDesc& desc) {
+Result<rhi::ShaderHandle> MetalDevice::createShader(const rhi::ShaderDesc& desc) {
     if (desc.code == nullptr || desc.codeSizeBytes == 0) {
         return makeError(rhi::ErrorCode::InvalidArgument, "shader module must be non-empty");
     }
@@ -1013,7 +1013,7 @@ void MetalDevice::destroyShader(rhi::ShaderHandle handle) {
     m_shaders.remove(handle);
 }
 
-rhi::Result<rhi::PipelineHandle> MetalDevice::createGraphicsPipeline(const rhi::GraphicsPipelineDesc& desc) {
+Result<rhi::PipelineHandle> MetalDevice::createGraphicsPipeline(const rhi::GraphicsPipelineDesc& desc) {
     if (!desc.vertexShader.isValid() || desc.vertexEntry == nullptr ||
         (desc.colorFormatCount > 0 && !desc.fragmentShader.isValid()) ||
         desc.vertexBindingCount > rhi::kMaxVertexBindings ||
@@ -1097,7 +1097,7 @@ rhi::Result<rhi::PipelineHandle> MetalDevice::createGraphicsPipeline(const rhi::
     }
 }
 
-rhi::Result<rhi::PipelineHandle> MetalDevice::createComputePipeline(const rhi::ComputePipelineDesc& desc) {
+Result<rhi::PipelineHandle> MetalDevice::createComputePipeline(const rhi::ComputePipelineDesc& desc) {
     if (!desc.computeShader.isValid() || desc.entry == nullptr ||
         desc.pushConstantBytes > rhi::kMaxPushConstantBytes || desc.pushConstantBytes % 4 != 0) {
         return makeError(rhi::ErrorCode::InvalidArgument, "invalid compute pipeline description");
@@ -1140,7 +1140,7 @@ rhi::Result<rhi::PipelineHandle> MetalDevice::createComputePipeline(const rhi::C
     }
 }
 
-rhi::Result<rhi::PipelineHandle> MetalDevice::createMeshPipeline(const rhi::MeshPipelineDesc& desc) {
+Result<rhi::PipelineHandle> MetalDevice::createMeshPipeline(const rhi::MeshPipelineDesc& desc) {
     if (!m_info.meshShadersSupported) {
         return makeError(rhi::ErrorCode::Unsupported, "Metal mesh shaders are not supported");
     }
@@ -1226,7 +1226,7 @@ std::unique_ptr<rhi::CommandList> MetalDevice::createCommandList() {
     return std::make_unique<MetalCommandList>(*this);
 }
 
-rhi::Result<void> MetalDevice::commitCommands(MetalCommandList& list, void* drawable) {
+Result<void> MetalDevice::commitCommands(MetalCommandList& list, void* drawable) {
     id<MTLCommandBuffer> cb = objc<id<MTLCommandBuffer>>(list.nativeCommandBuffer());
     if (cb == nil) {
         return makeError(rhi::ErrorCode::InvalidState, "command list was not begun");
@@ -1277,7 +1277,7 @@ void MetalDevice::retireBackbuffer(rhi::TextureHandle handle, void* texture) {
     retire(texture, std::max<u64>(1, m_serial));
 }
 
-rhi::Result<void> MetalDevice::submit(rhi::CommandList& commands) {
+Result<void> MetalDevice::submit(rhi::CommandList& commands) {
     return commitCommands(static_cast<MetalCommandList&>(commands), nullptr);
 }
 
@@ -1308,7 +1308,7 @@ void MetalDevice::configureSwapchainLayer(MetalSwapchain& swapchain) {
     }
 }
 
-rhi::Result<rhi::SwapchainHandle> MetalDevice::createSwapchain(const rhi::SwapchainDesc& desc) {
+Result<rhi::SwapchainHandle> MetalDevice::createSwapchain(const rhi::SwapchainDesc& desc) {
     if (desc.window.kind != rhi::NativeWindowKind::Cocoa || desc.window.window == nullptr ||
         desc.width == 0 || desc.height == 0) {
         return makeError(rhi::ErrorCode::InvalidArgument, "Metal needs a Cocoa NSWindow and a non-zero size");
@@ -1354,7 +1354,7 @@ void MetalDevice::destroySwapchain(rhi::SwapchainHandle handle) {
     m_swapchains.remove(handle);
 }
 
-rhi::Result<void> MetalDevice::resizeSwapchain(rhi::SwapchainHandle handle, u32 width, u32 height) {
+Result<void> MetalDevice::resizeSwapchain(rhi::SwapchainHandle handle, u32 width, u32 height) {
     MetalSwapchain* record = m_swapchains.get(handle);
     if (record == nullptr) {
         return makeError(rhi::ErrorCode::InvalidArgument, "invalid swapchain handle");
@@ -1383,7 +1383,7 @@ u32 MetalDevice::frameSlot() const {
     return m_openFrameIndex;
 }
 
-rhi::Result<rhi::TextureHandle> MetalDevice::beginFrame(rhi::SwapchainHandle handle) {
+Result<rhi::TextureHandle> MetalDevice::beginFrame(rhi::SwapchainHandle handle) {
     MetalSwapchain* record = m_swapchains.get(handle);
     if (record == nullptr) {
         return makeError(rhi::ErrorCode::InvalidArgument, "invalid swapchain handle");
@@ -1423,7 +1423,7 @@ rhi::Result<rhi::TextureHandle> MetalDevice::beginFrame(rhi::SwapchainHandle han
     }
 }
 
-rhi::Result<void> MetalDevice::endFrame(rhi::SwapchainHandle handle, rhi::CommandList& commands) {
+Result<void> MetalDevice::endFrame(rhi::SwapchainHandle handle, rhi::CommandList& commands) {
     if (!m_frameOpen || m_openSwapchain != handle) {
         return makeError(rhi::ErrorCode::InvalidState, "no matching frame is open");
     }
@@ -1433,7 +1433,7 @@ rhi::Result<void> MetalDevice::endFrame(rhi::SwapchainHandle handle, rhi::Comman
     m_openDrawable = nullptr;
     m_openBackbuffer = {};
     m_frameOpen = false;
-    const rhi::Result<void> result = commitCommands(static_cast<MetalCommandList&>(commands), drawable);
+    const Result<void> result = commitCommands(static_cast<MetalCommandList&>(commands), drawable);
     retire(drawable, std::max<u64>(1, m_serial));
     retireBackbuffer(backbufferHandle, backbufferTexture);
     m_frameIndex = (m_frameIndex + 1) % 2;
