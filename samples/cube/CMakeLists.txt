@@ -7,7 +7,7 @@ if(ANDROID)
     # into the APK assets directory before merging assets.
     add_library(spes_cube SHARED main.cpp)
     target_link_libraries(spes_cube PRIVATE
-        spes::core spes::math spes::platform spes::rhi_vulkan spes::render)
+        spes::core spes::math spes::platform spes::rhi_backend spes::render)
     add_dependencies(spes_cube spes_sample_cube_shaders spes_render_shaders)
     spes_apply_engine_options(spes_cube)
     set_target_properties(spes_cube PROPERTIES FOLDER "samples")

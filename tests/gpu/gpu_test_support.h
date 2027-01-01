@@ -20,7 +20,7 @@ inline std::string envString(const char* name) {
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
         return {};
     }
-    std::string result(value, length);
+    std::string result(value);
     std::free(value);
     return result;
 #else
