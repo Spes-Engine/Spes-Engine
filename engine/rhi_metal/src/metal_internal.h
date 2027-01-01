@@ -4,9 +4,14 @@
 #include <string>
 #include <vector>
 
+#include "spes/core/result.h"
+#include "spes/core/types.h"
 #include "spes/rhi/device.h"
 #include "spes/rhi/handle_pool.h"
 #include "spes/rhi/types.h"
+#include "spes/rhi_metal/metal_device.h"
+
+using namespace spes;
 
 // Must match the capacities in engine/render/shaders/spes_bindless.slang (SPES_METAL_*).
 inline constexpr u32 kMetalTextures = 64;
