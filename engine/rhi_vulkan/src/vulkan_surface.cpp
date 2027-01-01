@@ -14,6 +14,7 @@ namespace spes::rhi::vulkan {
 Result<VkSurfaceKHR> createPlatformSurface(VkInstance instance, const NativeWindow& window) {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     VkResult result = VK_ERROR_EXTENSION_NOT_PRESENT;
+    (void)instance;  // unused when no VK_USE_PLATFORM_* expansion is compiled in (macOS)
 
     switch (window.kind) {
     case NativeWindowKind::Win32: {
